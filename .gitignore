@@ -1,0 +1,15 @@
+# Godot editor / import caches
+godot_app/.godot/
+*.import
+
+# Compiled native GDExtension binary (auto-built by ./run.sh or ./native/build.sh)
+godot_app/addons/mpv_cinema/bin/*.so
+*.o
+*.a
+
+# User runtime caches / logs / temporary files
+*~
+*.swp
+*.tmp
+.DS_Store
+__pycache__/

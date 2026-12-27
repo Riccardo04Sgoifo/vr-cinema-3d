@@ -1,0 +1,9 @@
+[configuration]
+
+entry_symbol = "mpv_cinema_library_init"
+compatibility_minimum = "4.8"
+reloadable = false
+
+[libraries]
+
+linux.x86_64 = "res://addons/mpv_cinema/bin/libmpv_cinema.linux.x86_64.so"
