@@ -44,6 +44,8 @@ signal library_view_mode_changed(grid_mode: bool)
 signal refresh_metadata_requested(paths: Array)
 signal youtube_search_requested(query: String)
 signal jellyfin_connect_requested(url: String, user: String, password: String)
+signal jellyfin_quick_connect_requested(url: String)
+signal jellyfin_logout_requested
 signal jellyfin_library_selected(lib_id: String, lib_name: String)
 signal jellyfin_item_opened(item: Dictionary)
 signal jellyfin_search_requested(query: String)
@@ -123,6 +125,10 @@ var _jf_url_edit: LineEdit
 var _jf_user_edit: LineEdit
 var _jf_pass_edit: LineEdit
 var _jf_scan_btn: Button
+var _jf_qc_btn: Button
+var _jf_logout_btn: Button
+var _jf_qc_banner: PanelContainer
+var _jf_qc_label: Label
 var _jf_discovered_row: HBoxContainer
 var _jf_status_label: Label
 var _jf_libs_row: HBoxContainer
@@ -830,25 +836,64 @@ func _build_library_tab() -> Control:
 	_jf_login_box.add_child(_jf_pass_edit)
 
 	_jf_scan_btn = Button.new()
-	_jf_scan_btn.text = "🔍 Scan LAN"
-	_jf_scan_btn.custom_minimum_size = Vector2(106, 40)
+	_jf_scan_btn.text = "🔍 Scan"
+	_jf_scan_btn.custom_minimum_size = Vector2(78, 40)
 	_style_button(_jf_scan_btn, false, 13, 5)
 	_jf_scan_btn.pressed.connect(func():
 		start_jellyfin_lan_scan()
 	)
 	_jf_login_box.add_child(_jf_scan_btn)
 
+	_jf_qc_btn = Button.new()
+	_jf_qc_btn.text = "⚡ Quick"
+	_jf_qc_btn.tooltip_text = "Sign in without typing your password using Jellyfin Quick Connect"
+	_jf_qc_btn.custom_minimum_size = Vector2(82, 40)
+	_style_button(_jf_qc_btn, false, 13, 5)
+	_jf_qc_btn.pressed.connect(func():
+		close_vr_keyboard()
+		jellyfin_quick_connect_requested.emit(_jf_url_edit.text)
+		ui_changed.emit()
+	)
+	_jf_login_box.add_child(_jf_qc_btn)
+
 	var jf_conn := Button.new()
 	jf_conn.text = "Connect"
-	jf_conn.custom_minimum_size = Vector2(92, 40)
+	jf_conn.custom_minimum_size = Vector2(86, 40)
 	_style_button(jf_conn, true, 14, 5)
 	jf_conn.pressed.connect(func():
 		close_vr_keyboard()
+		var pw := _jf_pass_edit.text
+		_jf_pass_edit.text = ""  # Immediately wipe password from UI memory!
 		_jf_status_label.text = "Connecting to Jellyfin..."
-		jellyfin_connect_requested.emit(_jf_url_edit.text, _jf_user_edit.text, _jf_pass_edit.text)
+		jellyfin_connect_requested.emit(_jf_url_edit.text, _jf_user_edit.text, pw)
 		ui_changed.emit()
 	)
 	_jf_login_box.add_child(jf_conn)
+
+	_jf_logout_btn = Button.new()
+	_jf_logout_btn.text = "Logout"
+	_jf_logout_btn.visible = false
+	_jf_logout_btn.custom_minimum_size = Vector2(76, 40)
+	_style_button(_jf_logout_btn, false, 13, 5)
+	_jf_logout_btn.pressed.connect(func():
+		_jf_pass_edit.text = ""
+		_jf_current_libs.clear()
+		_jf_nav_stack.clear()
+		for c in _jf_libs_row.get_children():
+			c.queue_free()
+		_clear_list_container()
+		jellyfin_logout_requested.emit()
+		ui_changed.emit()
+	)
+	_jf_login_box.add_child(_jf_logout_btn)
+
+	_jf_qc_banner = PanelContainer.new()
+	_jf_qc_banner.visible = false
+	_jf_qc_banner.add_theme_stylebox_override("panel", _style_box(Color(0.14, 0.10, 0.04, 0.94), COL_ACCENT, 8, 2, 10))
+	_jf_panel.add_child(_jf_qc_banner)
+	_jf_qc_label = _make_label("", 17, COL_ACCENT)
+	_jf_qc_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_jf_qc_banner.add_child(_jf_qc_label)
 
 	_jf_discovered_row = HBoxContainer.new()
 	_jf_discovered_row.visible = false
@@ -1686,6 +1731,22 @@ func _jf_go_back() -> void:
 func set_jellyfin_auth_status(ok: bool, msg: String) -> void:
 	if _jf_status_label:
 		_jf_status_label.text = msg
+	if _jf_logout_btn:
+		_jf_logout_btn.visible = ok
+	if _jf_pass_edit:
+		_jf_pass_edit.text = ""
+	if ok and _jf_qc_banner:
+		_jf_qc_banner.visible = false
+	ui_changed.emit()
+
+
+func set_jellyfin_quick_connect_state(active: bool, code: String, msg: String) -> void:
+	if _jf_qc_banner and _jf_qc_label:
+		_jf_qc_banner.visible = active and not code.is_empty()
+		if not code.is_empty():
+			_jf_qc_label.text = "⚡ Quick Connect Code:   %s   —   Approve in Jellyfin Dashboard -> Quick Connect" % code
+	if _jf_status_label and not msg.is_empty():
+		_jf_status_label.text = msg
 	ui_changed.emit()
 
 
@@ -1703,7 +1764,7 @@ func start_jellyfin_lan_scan() -> void:
 
 func set_jellyfin_discovered_servers(servers: Array) -> void:
 	if _jf_scan_btn:
-		_jf_scan_btn.text = "🔍 Scan LAN"
+		_jf_scan_btn.text = "🔍 Scan"
 	if not _jf_discovered_row:
 		return
 	for c in _jf_discovered_row.get_children():
@@ -2248,6 +2309,8 @@ func show_jellyfin() -> void:
 	_set_library_mode("jellyfin")
 	_clear_list_container()
 	if _jf_client and _jf_client.is_connected_ok():
+		if _jf_logout_btn:
+			_jf_logout_btn.visible = true
 		_jf_status_label.text = "Connected to " + _jf_client.server_url + " as " + _jf_client.username
 		if _jf_current_libs.is_empty():
 			_jf_client.fetch_libraries()

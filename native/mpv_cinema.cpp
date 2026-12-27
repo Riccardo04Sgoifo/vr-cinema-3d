@@ -1117,6 +1117,33 @@ public:
         mpv_set_property_string(m_mpv, "af", val);
     }
 
+    void set_http_headers(const std::string &headers_newline_sep) {
+        if (!m_mpv) return;
+        std::vector<std::string> lines;
+        size_t pos = 0;
+        while (pos < headers_newline_sep.size()) {
+            size_t nl = headers_newline_sep.find('\n', pos);
+            std::string line = (nl == std::string::npos)
+                ? headers_newline_sep.substr(pos)
+                : headers_newline_sep.substr(pos, nl - pos);
+            if (!line.empty()) lines.push_back(std::move(line));
+            if (nl == std::string::npos) break;
+            pos = nl + 1;
+        }
+        std::vector<mpv_node> nodes(lines.size());
+        for (size_t i = 0; i < lines.size(); ++i) {
+            nodes[i].format = MPV_FORMAT_STRING;
+            nodes[i].u.string = const_cast<char *>(lines[i].c_str());
+        }
+        mpv_node_list list{};
+        list.num = static_cast<int>(nodes.size());
+        list.values = nodes.empty() ? nullptr : nodes.data();
+        mpv_node root{};
+        root.format = MPV_FORMAT_NODE_ARRAY;
+        root.u.list = &list;
+        mpv_set_property(m_mpv, "http-header-fields", MPV_FORMAT_NODE, &root);
+    }
+
     void set_audio_track(int64_t track_id) {
         if (!m_mpv) return;
         if (track_id <= 0) {
@@ -2196,6 +2223,7 @@ DEF_METHOD(m_set_audio_device, { CHECK_ARGC(1); self->set_audio_device(arg_to_st
 DEF_METHOD(m_set_audio_delay, { CHECK_ARGC(1); self->set_audio_delay(arg_to_float(args[0])); })
 DEF_METHOD(m_set_audio_channels, { CHECK_ARGC(1); self->set_audio_channels(arg_to_string(args[0])); })
 DEF_METHOD(m_set_audio_night_mode, { CHECK_ARGC(1); self->set_audio_night_mode(arg_to_bool(args[0])); })
+DEF_METHOD(m_set_http_headers, { CHECK_ARGC(1); self->set_http_headers(arg_to_string(args[0])); })
 DEF_METHOD(m_set_audio_track, { CHECK_ARGC(1); self->set_audio_track(arg_to_int(args[0])); })
 DEF_METHOD(m_set_sub_track, { CHECK_ARGC(1); self->set_sub_track(arg_to_int(args[0])); })
 DEF_METHOD(m_set_sub_visibility, { CHECK_ARGC(1); self->set_sub_visibility(arg_to_bool(args[0])); })
@@ -2333,6 +2361,8 @@ static void on_initialize(void * /*userdata*/, GDExtensionInitializationLevel le
                     { { "channels", GDEXTENSION_VARIANT_TYPE_STRING } });
     register_method(cls, "set_audio_night_mode", m_set_audio_night_mode, GDEXTENSION_VARIANT_TYPE_NIL, false,
                     { { "enabled", GDEXTENSION_VARIANT_TYPE_BOOL } });
+    register_method(cls, "set_http_headers", m_set_http_headers, GDEXTENSION_VARIANT_TYPE_NIL, false,
+                    { { "headers_csv", GDEXTENSION_VARIANT_TYPE_STRING } });
     register_method(cls, "set_audio_track", m_set_audio_track, GDEXTENSION_VARIANT_TYPE_NIL, false,
                     { { "track_id", GDEXTENSION_VARIANT_TYPE_INT } });
     register_method(cls, "set_sub_track", m_set_sub_track, GDEXTENSION_VARIANT_TYPE_NIL, false,

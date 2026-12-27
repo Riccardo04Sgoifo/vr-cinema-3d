@@ -17,7 +17,6 @@ const DEFAULT_SETTINGS := {
 	"audio_night_mode": false,
 	"audio_delay": 0.0,
 	"jf_url": "",
-	"jf_token": "",
 	"jf_user_id": "",
 	"jf_username": "",
 	"stereo_mode": -1,
@@ -124,9 +123,8 @@ func _ready() -> void:
 	jf_client = JellyfinClient.new()
 	jf_client.name = "JellyfinClient"
 	add_child(jf_client)
-	jf_client.configure_saved(
+	jf_client.configure_saved_secure(
 		String(cfg.get("jf_url", "")),
-		String(cfg.get("jf_token", "")),
 		String(cfg.get("jf_user_id", "")),
 		String(cfg.get("jf_username", ""))
 	)
@@ -147,11 +145,17 @@ func _ready() -> void:
 		ui.set_jellyfin_auth_status(ok, msg)
 		if ok:
 			cfg["jf_url"] = jf_client.server_url
-			cfg["jf_token"] = jf_client.access_token
 			cfg["jf_user_id"] = jf_client.user_id
 			cfg["jf_username"] = jf_client.username
+			cfg.erase("jf_token")  # NEVER persist session token in plaintext settings JSON!
 			_save_settings()
-		rig.show_toast(msg, 2.0)
+		else:
+			cfg.erase("jf_token")
+			_save_settings()
+		rig.show_toast(msg, 2.2)
+	)
+	jf_client.quick_connect_updated.connect(func(active: bool, code: String, msg: String):
+		ui.set_jellyfin_quick_connect_state(active, code, msg)
 	)
 	jf_client.libraries_ready.connect(func(libs: Array):
 		ui.set_jellyfin_libraries(libs)
@@ -425,6 +429,17 @@ func _connect_signals() -> void:
 		if jf_client:
 			jf_client.authenticate(u, usr, pw)
 	)
+	ui.jellyfin_quick_connect_requested.connect(func(u: String):
+		if jf_client:
+			jf_client.start_quick_connect(u)
+	)
+	ui.jellyfin_logout_requested.connect(func():
+		if jf_client:
+			jf_client.logout()
+		cfg["jf_user_id"] = ""
+		cfg.erase("jf_token")
+		_save_settings()
+	)
 	ui.jellyfin_library_selected.connect(func(lid: String, _lname: String):
 		if jf_client:
 			jf_client.fetch_items(lid)
@@ -524,6 +539,10 @@ func play_stream(url: String, title: String = "") -> void:
 	pending_resume_pos = 0.0
 	cfg["stereo_mode"] = -1
 	ui.set_stereo_selection(-1)
+	if jf_client and jf_client.is_connected_ok() and url.begins_with(jf_client.server_url):
+		player.set_http_headers(jf_client.get_mpv_auth_headers())
+	else:
+		player.set_http_headers("")
 	if not player.load_file(url):
 		rig.show_toast("Stream error: " + player.get_last_error(), 3.0)
 		return
@@ -566,6 +585,7 @@ func play_file(path: String, resume_pos: float = 0.0) -> void:
 			cfg["swap_eyes"] = true
 			ui.swap_check.set_pressed_no_signal(true)
 
+	player.set_http_headers("")
 	if not player.load_file(path):
 		rig.show_toast("Load error: " + player.get_last_error(), 3.0)
 		return
@@ -1164,10 +1184,16 @@ func _load_settings() -> void:
 	var parsed = JSON.parse_string(fa.get_as_text())
 	if parsed is Dictionary:
 		for k in parsed.keys():
-			cfg[k] = parsed[k]
+			if k != "jf_token":
+				cfg[k] = parsed[k]
+		if parsed.has("jf_token"):
+			# Scrub any legacy plaintext jf_token immediately on startup!
+			cfg.erase("jf_token")
+			_save_settings()
 
 
 func _save_settings() -> void:
+	cfg.erase("jf_token")
 	var fa := FileAccess.open(SETTINGS_PATH, FileAccess.WRITE)
 	if fa:
 		fa.store_string(JSON.stringify(cfg, "\t"))
