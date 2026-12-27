@@ -68,9 +68,9 @@ Or launch directly into a movie:
 | Scroll Library / Lists | Thumbstick / Trackpad Up/Down | Mouse Wheel |
 | Move Console | Grip (or Trigger on top header) + Thumbstick for depth | Middle-Drag or Left-Drag Header |
 | Show / Hide Console | `B` / `Y` or `Menu` | `Tab` / `Esc` / `M` |
-| Play / Pause | `A` / `X` | `Space` |
-| Seek ±10s (UI hidden) | Right Thumbstick Left/Right | `Left` / `Right` |
-| Volume ±5% (UI hidden) | Left Thumbstick Up/Down | `Up` / `Down` |
+| Play / Pause | Trackpad Click (or `A` / `X`) | `Space` |
+| Seek ±10s (UI hidden) | Thumbstick Left/Right | `Left` / `Right` |
+| Volume ±5% | Console bar / Audio tab | `Up` / `Down` |
 | Recenter View | Top bar `⌖ Recenter` or Hold `Grip` + `B`/`Y` | `R` |
 | Look Around | Headset tracking | Right-Mouse Drag |
 

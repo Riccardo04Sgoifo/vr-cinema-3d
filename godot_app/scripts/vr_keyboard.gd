@@ -107,6 +107,20 @@ func _build_keys() -> void:
 	_preview_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	prev_box.add_child(_preview_label)
 
+	var left_cur := Button.new()
+	left_cur.text = "◀"
+	left_cur.custom_minimum_size = Vector2(44, 40)
+	_style_key(left_cur, false, true, 16)
+	left_cur.pressed.connect(func(): _move_caret(-1))
+	top.add_child(left_cur)
+
+	var right_cur := Button.new()
+	right_cur.text = "▶"
+	right_cur.custom_minimum_size = Vector2(44, 40)
+	_style_key(right_cur, false, true, 16)
+	right_cur.pressed.connect(func(): _move_caret(1))
+	top.add_child(right_cur)
+
 	_reveal_btn = Button.new()
 	_reveal_btn.text = "👁"
 	_reveal_btn.custom_minimum_size = Vector2(46, 40)
@@ -284,7 +298,10 @@ func _refresh_key_caps() -> void:
 func open_for(edit: LineEdit, label_hint: String = "") -> void:
 	if edit == null:
 		return
+	var switching := (_target != edit)
 	_target = edit
+	if switching:
+		_target.caret_column = _target.text.length()
 	_reveal_secret = false
 	_reveal_btn.visible = edit.secret
 	_style_key(_reveal_btn, false, true, 16)
@@ -292,6 +309,12 @@ func open_for(edit: LineEdit, label_hint: String = "") -> void:
 	_refresh_preview()
 	visible = true
 	keyboard_changed.emit()
+
+
+func sync_caret_preview() -> void:
+	if visible and _target and is_instance_valid(_target):
+		_refresh_preview()
+		keyboard_changed.emit()
 
 
 func close_keyboard() -> void:
@@ -307,25 +330,41 @@ func is_open_for(edit: LineEdit) -> bool:
 	return visible and _target == edit
 
 
+func _move_caret(delta: int) -> void:
+	if not _target or not is_instance_valid(_target):
+		return
+	var col := clampi(_target.caret_column + delta, 0, _target.text.length())
+	_target.caret_column = col
+	_refresh_preview()
+	keyboard_changed.emit()
+
+
 func _refresh_preview() -> void:
 	if not _target or not is_instance_valid(_target):
 		_preview_label.text = ""
 		return
 	var txt := _target.text
+	var col := clampi(_target.caret_column, 0, txt.length())
 	if _target.secret and not _reveal_secret:
-		var dots := ""
-		for _i in range(txt.length()):
-			dots += "•"
-		_preview_label.text = dots + "|"
+		var left_dots := ""
+		var right_dots := ""
+		for i in range(txt.length()):
+			if i < col:
+				left_dots += "•"
+			else:
+				right_dots += "•"
+		_preview_label.text = left_dots + "|" + right_dots
 	else:
-		_preview_label.text = txt + "|"
+		_preview_label.text = txt.substr(0, col) + "|" + txt.substr(col)
 
 
 func _insert_text(s: String) -> void:
 	if not _target or not is_instance_valid(_target):
 		return
-	_target.text = _target.text + s
-	_target.caret_column = _target.text.length()
+	var txt := _target.text
+	var col := clampi(_target.caret_column, 0, txt.length())
+	_target.text = txt.substr(0, col) + s + txt.substr(col)
+	_target.caret_column = col + s.length()
 	_target.text_changed.emit(_target.text)
 	_refresh_preview()
 	keyboard_changed.emit()
@@ -334,9 +373,11 @@ func _insert_text(s: String) -> void:
 func _backspace() -> void:
 	if not _target or not is_instance_valid(_target):
 		return
-	if not _target.text.is_empty():
-		_target.text = _target.text.substr(0, _target.text.length() - 1)
-		_target.caret_column = _target.text.length()
+	var txt := _target.text
+	var col := clampi(_target.caret_column, 0, txt.length())
+	if col > 0:
+		_target.text = txt.substr(0, col - 1) + txt.substr(col)
+		_target.caret_column = col - 1
 		_target.text_changed.emit(_target.text)
 	_refresh_preview()
 	keyboard_changed.emit()

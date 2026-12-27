@@ -301,6 +301,7 @@ struct GLFuncs {
     PFNGLGENVERTEXARRAYSPROC GenVertexArrays = nullptr;
     PFNGLBINDVERTEXARRAYPROC BindVertexArray = nullptr;
     PFNGLDELETEVERTEXARRAYSPROC DeleteVertexArrays = nullptr;
+    PFNGLBINDSAMPLERPROC BindSampler = nullptr;
 
     template <typename T>
     static bool load(T &fn, const char *name) {
@@ -311,6 +312,7 @@ struct GLFuncs {
     }
 
     bool init() {
+        load(BindSampler, "glBindSampler");
         return load(GenFramebuffers, "glGenFramebuffers") &&
                load(DeleteFramebuffers, "glDeleteFramebuffers") &&
                load(BindFramebuffer, "glBindFramebuffer") &&
@@ -1832,8 +1834,18 @@ private:
                         case 2: if (prop->format == MPV_FORMAT_DOUBLE) m_duration.store(*static_cast<double *>(prop->data)); break;
                         case 3: if (prop->format == MPV_FORMAT_FLAG) m_paused.store(*static_cast<int *>(prop->data) != 0); break;
                         case 4: if (prop->format == MPV_FORMAT_FLAG) m_eof.store(*static_cast<int *>(prop->data) != 0); break;
-                        case 7: if (prop->format == MPV_FORMAT_INT64) m_prop_w.store(*static_cast<int64_t *>(prop->data)); break;
-                        case 8: if (prop->format == MPV_FORMAT_INT64) m_prop_h.store(*static_cast<int64_t *>(prop->data)); break;
+                        case 7:
+                            if (prop->format == MPV_FORMAT_INT64) {
+                                int64_t v = *static_cast<int64_t *>(prop->data);
+                                if (v >= 16) m_prop_w.store(v);
+                            }
+                            break;
+                        case 8:
+                            if (prop->format == MPV_FORMAT_INT64) {
+                                int64_t v = *static_cast<int64_t *>(prop->data);
+                                if (v >= 16) m_prop_h.store(v);
+                            }
+                            break;
                         case 9: if (prop->format == MPV_FORMAT_DOUBLE) m_aspect.store(*static_cast<double *>(prop->data)); break;
                         case 10:
                             if (prop->format == MPV_FORMAT_STRING) {
@@ -1918,6 +1930,28 @@ private:
 
         if (mpv_render_context_render(m_rctx, params) < 0) {
             return;
+        }
+
+        // CRITICAL: libmpv mutates GL state (GL_SCISSOR_TEST, GL_BLEND, sampler objects,
+        // pixel store, color mask, framebuffer sRGB) during mpv_render_context_render().
+        // Resetting every state here prevents scissor-clipped / black frames during subtitle
+        // or OSD passes!
+        glDisable(GL_SCISSOR_TEST);
+        glDisable(GL_BLEND);
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_STENCIL_TEST);
+        glDisable(GL_CULL_FACE);
+        glDisable(GL_DITHER);
+#ifdef GL_FRAMEBUFFER_SRGB
+        glDisable(GL_FRAMEBUFFER_SRGB);
+#endif
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+        glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
+        glPixelStorei(GL_PACK_SKIP_ROWS, 0);
+        if (m_gl.BindSampler) {
+            m_gl.BindSampler(0, 0);
         }
 
         const bool sync_now = m_force_sync_readback.exchange(false) || m_paused.load() || !m_pbo_primed;

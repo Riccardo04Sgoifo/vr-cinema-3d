@@ -553,8 +553,12 @@ func _attach_vr_keyboard(le: LineEdit, label_hint: String) -> void:
 		if ev is InputEventMouseButton:
 			var mb := ev as InputEventMouseButton
 			if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and vr_keyboard:
-				le.grab_focus()
-				vr_keyboard.open_for(le, label_hint)
+				if vr_keyboard.is_open_for(le):
+					vr_keyboard.call_deferred("sync_caret_preview")
+				else:
+					le.grab_focus()
+					vr_keyboard.open_for(le, label_hint)
+					vr_keyboard.call_deferred("sync_caret_preview")
 	)
 
 
@@ -2031,6 +2035,24 @@ func show_online_info_card(info: Dictionary) -> void:
 	ui_changed.emit()
 
 
+static func _format_online_display_title(raw_label: String, full_path: String, oinfo: Dictionary, is_folder: bool) -> String:
+	if oinfo.is_empty() or String(oinfo.get("title", "")).is_empty():
+		return raw_label
+	var t := String(oinfo["title"])
+	var y := String(oinfo.get("year", ""))
+	var is_tv := (String(oinfo.get("media_type", "")) == "tv")
+	var stag := OnlineMetadata.extract_season_tag(full_path)
+	var prefix := "📁 " if is_folder else ""
+	var out := prefix + t
+	if not stag.is_empty():
+		out += "  •  " + stag
+	if not y.is_empty():
+		out += " (%s)" % y
+	if is_tv:
+		out += " [TV]"
+	return out
+
+
 func update_online_metadata_row(path: String, info: Dictionary) -> void:
 	if not _file_row_meta.has(path):
 		return
@@ -2039,25 +2061,22 @@ func update_online_metadata_row(path: String, info: Dictionary) -> void:
 	var name_lb: Label = entry.get("name_lb")
 	var sub_lb: Label = entry.get("sub_lb")
 	var is_folder_card := bool(entry.get("is_folder", false))
-	var is_tv := (String(info.get("media_type", "")) == "tv")
 	if is_instance_valid(name_lb) and not String(info.get("title", "")).is_empty():
-		var t := String(info["title"])
-		var y := String(info.get("year", ""))
-		var prefix := "📁 " if is_folder_card else ""
-		var tv_tag := " [TV]" if is_tv else ""
-		name_lb.text = prefix + t + (" (%s)" % y if not y.is_empty() else "") + tv_tag
+		name_lb.text = _format_online_display_title(name_lb.text, path, info, is_folder_card)
 	if is_instance_valid(sub_lb):
 		var raw_bits: Array[String] = []
 		var sf := String(entry.get("subfolder", ""))
 		if not sf.is_empty():
 			raw_bits.append("↳ " + sf)
+		# Always show original filename/folder name underneath so season/episode/release info is never hidden!
+		var orig := path.get_file()
+		if not orig.is_empty():
+			raw_bits.append(orig)
 		var tg := String(info.get("tagline", ""))
-		if not tg.is_empty():
+		if not tg.is_empty() and not is_folder_card:
 			raw_bits.append(tg)
-		else:
-			raw_bits.append(path.get_file())
 		sub_lb.text = "  •  ".join(raw_bits)
-		sub_lb.visible = true
+		sub_lb.visible = not raw_bits.is_empty()
 	var poster_rect: TextureRect = entry.get("poster_rect")
 	var poster_ph: Control = entry.get("poster_placeholder")
 	if is_instance_valid(poster_rect) and _online_meta:
@@ -2597,11 +2616,7 @@ func _add_grid_folder_card(parent: Control, folder_name: String, full_path: Stri
 	ph.add_child(phl)
 	pbox.add_child(ph)
 
-	var display_title := "📁 " + folder_name
-	if not oinfo.is_empty() and not String(oinfo.get("title", "")).is_empty():
-		var oy := String(oinfo.get("year", ""))
-		var tv_tag := " [TV]" if String(oinfo.get("media_type", "")) == "tv" else ""
-		display_title = "📁 " + String(oinfo["title"]) + (" (%s)" % oy if not oy.is_empty() else "") + tv_tag
+	var display_title := _format_online_display_title("📁 " + folder_name, full_path, oinfo, true)
 
 	var nlb := _make_label(display_title, 14, COL_ACCENT)
 	nlb.custom_minimum_size = Vector2(0, 38)
@@ -2619,8 +2634,11 @@ func _add_grid_folder_card(parent: Control, folder_name: String, full_path: Stri
 	mlb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vbox.add_child(mlb)
 
-	var sub_lb := _make_label("", 11, COL_MUTED)
-	sub_lb.visible = false
+	var sub_lb := _make_label(folder_name, 11, COL_MUTED)
+	sub_lb.visible = not oinfo.is_empty()
+	sub_lb.custom_minimum_size.x = 0
+	sub_lb.clip_text = true
+	sub_lb.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	sub_lb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vbox.add_child(sub_lb)
 
@@ -2673,12 +2691,7 @@ func _add_file_row(label_text: String, full_path: String, is_dir: bool, meta_tex
 
 	var is_video_folder := is_dir and meta_text.contains("videos")
 	var oinfo: Dictionary = (_online_meta.request_lookup(full_path, is_video_folder) if (_online_meta and (not is_dir or is_video_folder)) else {})
-	var display_title := label_text
-	if not oinfo.is_empty() and not String(oinfo.get("title", "")).is_empty():
-		var oy := String(oinfo.get("year", ""))
-		var tv_tag := " [TV]" if String(oinfo.get("media_type", "")) == "tv" else ""
-		var pref := "📁  " if is_dir else ""
-		display_title = pref + String(oinfo["title"]) + (" (%s)" % oy if not oy.is_empty() else "") + tv_tag
+	var display_title := _format_online_display_title(label_text, full_path, oinfo, is_dir)
 
 	var name_lb := _make_label(display_title, 16, COL_ACCENT if is_dir else COL_TEXT)
 	name_lb.custom_minimum_size.x = 0
@@ -2690,8 +2703,10 @@ func _add_file_row(label_text: String, full_path: String, is_dir: bool, meta_tex
 	var sub_bits: Array[String] = []
 	if not subfolder.is_empty():
 		sub_bits.append("↳ " + subfolder)
-	if not oinfo.is_empty() and not String(oinfo.get("tagline", "")).is_empty():
-		sub_bits.append(String(oinfo["tagline"]))
+	if not oinfo.is_empty():
+		sub_bits.append(full_path.get_file())
+		if not String(oinfo.get("tagline", "")).is_empty() and not is_dir:
+			sub_bits.append(String(oinfo["tagline"]))
 	var sub_lb := _make_label("  •  ".join(sub_bits), 12, COL_MUTED)
 	sub_lb.custom_minimum_size.x = 0
 	sub_lb.clip_text = true
@@ -2783,11 +2798,7 @@ func _add_grid_movie_card(parent: Control, label_text: String, full_path: String
 	poster_ph.add_child(ph_lbl)
 	poster_box.add_child(poster_ph)
 
-	var display_title := label_text
-	if not oinfo.is_empty() and not String(oinfo.get("title", "")).is_empty():
-		var oy := String(oinfo.get("year", ""))
-		var tv_tag := " [TV]" if String(oinfo.get("media_type", "")) == "tv" else ""
-		display_title = String(oinfo["title"]) + (" (%s)" % oy if not oy.is_empty() else "") + tv_tag
+	var display_title := _format_online_display_title(label_text, full_path, oinfo, false)
 
 	var name_lb := _make_label(display_title, 14, COL_TEXT)
 	name_lb.custom_minimum_size = Vector2(0, 36)
@@ -2812,8 +2823,13 @@ func _add_grid_movie_card(parent: Control, label_text: String, full_path: String
 	meta_lb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vbox.add_child(meta_lb)
 
-	var sub_lb := _make_label(("↳ " + subfolder) if not subfolder.is_empty() else "", 11, COL_BLUE)
-	sub_lb.visible = not subfolder.is_empty()
+	var grid_sub_bits: Array[String] = []
+	if not subfolder.is_empty():
+		grid_sub_bits.append("↳ " + subfolder)
+	if not oinfo.is_empty():
+		grid_sub_bits.append(full_path.get_file())
+	var sub_lb := _make_label("  •  ".join(grid_sub_bits), 11, COL_BLUE if not subfolder.is_empty() else COL_MUTED)
+	sub_lb.visible = not grid_sub_bits.is_empty()
 	sub_lb.custom_minimum_size.x = 0
 	sub_lb.clip_text = true
 	sub_lb.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS

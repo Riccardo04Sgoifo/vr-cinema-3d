@@ -2,32 +2,31 @@ class_name OnlineMetadata
 extends Node
 
 # Zero-key public movie & TV series database metadata & poster fetcher (async & offline-safe).
-# Strict verification: better to attach NO metadata than a wrong/random match!
-# Sources:
-#   1. IMDb public suggestion JSON (Movies + TV Series + Mini-Series, strict normalized title & year scoring)
-#   2. Wikipedia Search + REST Summary (strict title match + media-type guard for synopsis/fallback poster)
+# Matching policy:
+#   - TV series: STRICT whole-word title & year verification (better NO metadata than a wrong TV show!)
+#   - Movies: classic relaxed title matching (handles subtitles, release tags, regional variants cleanly)
+# Also extracts Season / Episode tags (S01E03, S02, Season 2, 1x04) so UI always shows season/episode.
 # Cached persistently at user://online_movie_cache.json + user://posters/<md5>.png
 
 signal online_metadata_ready(path: String, info: Dictionary)
 
 const CACHE_PATH := "user://online_movie_cache.json"
-const CACHE_VERSION := 2
+const CACHE_VERSION := 3
 const POSTERS_DIR := "user://posters"
 const USER_AGENT := "VRCinema3D/1.0 (https://github.com)"
 
 const STRIP_TOKENS := [
-	"bluray", "blu-ray", "blu", "ray", "bdrip", "brrip", "remux", "webrip", "web-dl", "webdl",
+	"bluray", "blu-ray", "bdrip", "brrip", "remux", "webrip", "web-dl", "webdl",
 	"hdrip", "dvdrip", "hdtv", "pdtv", "dvd", "3d", "sbs", "full-sbs", "fullsbs", "fsbs",
 	"half-sbs", "halfsbs", "hsbs", "ou", "full-ou", "fou", "half-ou", "hou", "tab", "mvc", "iso",
 	"2160p", "1080p", "720p", "480p", "2160", "1080", "720", "480", "4k", "uhd", "hevc", "h265",
 	"x265", "h264", "x264", "av1", "vp9", "xvid", "divx", "10bit", "8bit", "10-bit", "8-bit",
-	"hdr", "hdr10", "hdr10plus", "dv", "dolby", "vision", "atmos", "truehd", "dts-hd", "dtshd",
+	"hdr", "hdr10", "hdr10plus", "dv", "dolby", "atmos", "truehd", "dts-hd", "dtshd",
 	"dts", "ac3", "eac3", "ddp", "ddp5", "dd5", "aac", "flac", "mp3", "proper", "repack",
-	"extended", "imax", "unrated", "directors", "cut", "edition", "remastered", "uncut",
+	"imax", "unrated", "directors", "edition", "remastered", "uncut",
 	"multi", "dual", "eng", "ita", "ger", "fre", "spa", "jpn", "sub", "subs", "subita", "multisub",
 	"nf", "amzn", "dsnp", "hmax", "atvp", "hulu", "yify", "yts", "rarbg", "sparks", "fgt",
-	"ntb", "flux", "galaxyrg", "tgx", "qxr", "tigole", "complete", "collection", "trilogy",
-	"sample", "trailer", "bonus", "extras",
+	"ntb", "flux", "galaxyrg", "tgx", "qxr", "tigole",
 ]
 
 const STOP_WORDS := ["the", "a", "an", "of", "and", "in", "on", "at", "to", "for", "by"]
@@ -40,7 +39,7 @@ const MEDIA_KEYWORDS := [
 ]
 
 var enabled := true
-var _cache: Dictionary = {}  # query_key -> { title, year, media_type, tagline, cast, plot, poster_file }
+var _cache: Dictionary = {}  # query_key -> { verified, title, year, media_type, tagline, cast, plot, poster_file }
 var _poster_tex_cache: Dictionary = {}  # poster_file -> ImageTexture
 var _queue: Array[Dictionary] = []  # [{ path, key, title, year, is_tv }]
 var _queued_keys: Dictionary = {}
@@ -92,16 +91,54 @@ func clear_queue() -> void:
 
 func invalidate_paths(paths: Array) -> void:
 	for p in paths:
-		var cleaned := clean_movie_title(String(p))
-		var key := _make_query_key(cleaned["title"], cleaned["year"], bool(cleaned["is_tv"]))
-		_cache.erase(key)
-		_queued_keys.erase(key)
+		for tv_flag in [false, true]:
+			var cleaned := clean_movie_title(String(p), tv_flag)
+			var key := _make_query_key(cleaned["title"], cleaned["year"], bool(cleaned["is_tv"]))
+			_cache.erase(key)
+			_queued_keys.erase(key)
 	_dirty = true
+
+
+static func extract_season_tag(filename: String) -> String:
+	var raw_file := filename.get_file()
+	var ext := raw_file.get_extension().to_lower()
+	var base := raw_file.get_basename() if ext in ["mkv", "mp4", "mov", "webm", "avi", "m4v", "ts", "m2ts", "mpg", "mpeg", "flv", "wmv", "ogv"] else raw_file
+
+	var re_se := RegEx.new()
+	re_se.compile("(?i)(?:^|[\\s._\\-\\[\\(])(s\\d{1,2}e\\d{1,3}(?:-?e\\d{1,3})?)(?:$|[\\s._\\-\\]\\)])")
+	var m := re_se.search(base)
+	if m:
+		return m.get_string(1).to_upper()
+
+	var re_x := RegEx.new()
+	re_x.compile("(?i)(?:^|[\\s._\\-\\[\\(])(\\d{1,2}x\\d{1,3})(?:$|[\\s._\\-\\]\\)])")
+	m = re_x.search(base)
+	if m:
+		return m.get_string(1).to_lower()
+
+	var re_s_range := RegEx.new()
+	re_s_range.compile("(?i)(?:^|[\\s._\\-\\[\\(])(s\\d{1,2}\\s*-\\s*s?\\d{1,2}|s\\d{1,2})(?:$|[\\s._\\-\\]\\)])")
+	m = re_s_range.search(base)
+	if m:
+		return m.get_string(1).replace(" ", "").to_upper()
+
+	var re_season := RegEx.new()
+	re_season.compile("(?i)(?:^|[\\s._\\-\\[\\(])(?:season|stagione)[\\s._\\-]*(\\d{1,2})(?:$|[\\s._\\-\\]\\)])")
+	m = re_season.search(base)
+	if m:
+		return "Season " + str(int(m.get_string(1)))
+
+	var re_ep := RegEx.new()
+	re_ep.compile("(?i)(?:^|[\\s._\\-\\[\\(])(?:ep|episode)[\\s._\\-]*(\\d{1,3})(?:$|[\\s._\\-\\]\\)])")
+	m = re_ep.search(base)
+	if m:
+		return "Ep " + str(int(m.get_string(1)))
+
+	return ""
 
 
 static func clean_movie_title(filename: String, force_tv_hint: bool = false) -> Dictionary:
 	var raw_file := filename.get_file()
-	# Strip extension only if it looks like a video extension (preserve folder names with dots!)
 	var ext := raw_file.get_extension().to_lower()
 	var base := raw_file.get_basename() if ext in ["mkv", "mp4", "mov", "webm", "avi", "m4v", "ts", "m2ts", "mpg", "mpeg", "flv", "wmv", "ogv"] else raw_file
 
@@ -109,7 +146,7 @@ static func clean_movie_title(filename: String, force_tv_hint: bool = false) -> 
 	var re_junk := RegEx.new()
 	re_junk.compile("^(?:vid|img|dsc|pxl|mov|rec|clip|video|test|sample|screen|recording)[_\\-\\s0-9]*$")
 	if re_junk.search(base.to_lower().strip_edges()) != null:
-		return { "title": "", "year": "", "is_tv": false }
+		return { "title": "", "year": "", "is_tv": false, "season_tag": "" }
 
 	var year := ""
 	var re_year := RegEx.new()
@@ -118,8 +155,9 @@ static func clean_movie_title(filename: String, force_tv_hint: bool = false) -> 
 	if ym:
 		year = ym.get_string(1)
 
-	# Detect & truncate TV season/episode markers (S01E02, S01, Season 1, 1x02, Episode 3, Complete Series)
-	var is_tv := force_tv_hint
+	var season_tag := extract_season_tag(filename)
+	var is_tv := force_tv_hint or (not season_tag.is_empty())
+
 	var re_tv := RegEx.new()
 	re_tv.compile("(?i)(?:^|[\\s._\\-\\[\\(])(s\\d{1,2}(?:e\\d{1,3}|\\s*-\\s*s?\\d{1,2})?|season[\\s._\\-]*\\d{1,2}|stagione[\\s._\\-]*\\d{1,2}|\\d{1,2}x\\d{1,3}|ep(?:isode)?[\\s._\\-]*\\d{1,3}|complete[\\s._\\-]*series|miniseries|mini-series)(?:$|[\\s._\\-\\]\\)])")
 	var tvm := re_tv.search(base)
@@ -134,6 +172,10 @@ static func clean_movie_title(filename: String, force_tv_hint: bool = false) -> 
 	re_brack.compile("\\[[^\\]]*\\]|\\([^\\)]*\\)")
 	var s := re_brack.sub(cut_base, " ", true)
 	s = s.replace("_", " ").replace(".", " ").replace("-", " ")
+	# Strip "blu ray" bigram after separator normalization so standalone "Ray" in movie titles stays intact
+	var re_br := RegEx.new()
+	re_br.compile("(?i)\\bblu\\s+ray\\b")
+	s = re_br.sub(s, " ", true)
 
 	var words: Array[String] = []
 	for raw_w in s.split(" ", false):
@@ -141,18 +183,14 @@ static func clean_movie_title(filename: String, force_tv_hint: bool = false) -> 
 		if low.is_empty():
 			continue
 		if low == year:
-			break  # Everything after release year in media filenames is usually technical tags
+			break  # Everything after release year in movie filenames is usually release junk
 		if low in STRIP_TOKENS:
-			# Technical tags almost always trail the title; stop once we already have title words
-			if not words.is_empty():
-				break
-			continue
+			continue  # Skip technical tag without cutting off valid words that follow
 		if low.length() <= 2 and low.is_valid_int() and not words.is_empty():
 			continue
 		words.append(raw_w)
 
 	var title := " ".join(words).strip_edges()
-	# Must contain at least 2 letters so pure numbers/codes don't trigger bogus searches
 	var alpha_count := 0
 	for i in range(title.length()):
 		var c := title.substr(i, 1).to_lower()
@@ -160,7 +198,7 @@ static func clean_movie_title(filename: String, force_tv_hint: bool = false) -> 
 			alpha_count += 1
 	if alpha_count < 2:
 		title = ""
-	return { "title": title, "year": year, "is_tv": is_tv }
+	return { "title": title, "year": year, "is_tv": is_tv, "season_tag": season_tag }
 
 
 func has_verified_cache_for_file(path: String, force_tv_hint: bool = false) -> bool:
@@ -347,19 +385,24 @@ func _parse_imdb(text: String) -> void:
 
 		var ret_title := String(item.get("l", ""))
 		var item_year := str(int(item["y"])) if item.has("y") and int(item["y"]) >= 1900 else ""
-		var sc := _score_title_match(query_title, ret_title, target_year, item_year)
-		if sc < 0.78:
-			continue
+		var sc := 0.0
 
-		# Type affinity bonus / guard: if filename explicitly had S01E02/Season/TV folder, strongly prefer TV series
-		if is_tv_hint:
-			if is_series:
-				sc += 0.14
-			elif sc < 0.98:
+		if is_tv_hint or is_series:
+			# STRICT matching for TV series (never attach a random/wrong show!)
+			sc = _score_title_match_strict(query_title, ret_title, target_year, item_year)
+			if sc < 0.78:
 				continue
+			if is_tv_hint:
+				if is_series:
+					sc += 0.14
+				elif sc < 0.98:
+					continue
 		else:
-			if is_movie:
-				sc += 0.05
+			# Relaxed classic matching for movies (handles subtitles, release tags, regional variants)
+			sc = _score_movie_match_relaxed(query_title, ret_title, target_year, item_year)
+			if sc < 0.55:
+				continue
+			sc += 0.05
 
 		if sc > best_score:
 			best_score = sc
@@ -396,21 +439,50 @@ static func _normalize_title_words(raw: String) -> Array[String]:
 		if (ch >= "a" and ch <= "z") or (ch >= "0" and ch <= "9"):
 			clean += ch
 		elif ch == "'" or ch == "’":
-			continue  # "don't" -> "dont", "schindler's" -> "schindlers"
+			continue
 		else:
 			clean += " "
 	var out: Array[String] = []
 	for w in clean.split(" ", false):
 		if not w.is_empty():
 			out.append(w)
-	# Strip leading article ("the", "a", "an") if there are other words
 	if out.size() > 1 and out[0] in ["the", "a", "an"]:
 		out.remove_at(0)
 	return out
 
 
-static func _score_title_match(query: String, candidate: String, target_year: String, item_year: String) -> float:
-	# Hard year consistency check when both are known
+static func _score_movie_match_relaxed(query: String, candidate: String, target_year: String, item_year: String) -> float:
+	# Classic permissive movie matching (like v1) while keeping exact-match preference & year sanity
+	if not target_year.is_empty() and not item_year.is_empty():
+		if abs(int(target_year) - int(item_year)) > 3:
+			return 0.0
+	var qw := _normalize_title_words(query)
+	var cw := _normalize_title_words(candidate)
+	if qw.is_empty() or cw.is_empty():
+		return 0.0
+	var q_low := " ".join(qw)
+	var c_low := " ".join(cw)
+	var y_bonus := 0.12 if (not target_year.is_empty() and target_year == item_year) else 0.0
+	if c_low == q_low:
+		return 1.0 + y_bonus
+	if c_low.contains(q_low) or q_low.contains(c_low):
+		return 0.85 + y_bonus
+	var hits := 0
+	var counted := 0
+	for w in qw:
+		if w.length() >= 3:
+			counted += 1
+			if c_low.contains(w):
+				hits += 1
+	if counted == 0:
+		return 0.0
+	var ratio := float(hits) / float(counted)
+	if ratio >= 0.60:
+		return 0.60 + 0.20 * ratio + y_bonus
+	return 0.0
+
+
+static func _score_title_match_strict(query: String, candidate: String, target_year: String, item_year: String) -> float:
 	if not target_year.is_empty() and not item_year.is_empty():
 		if abs(int(target_year) - int(item_year)) > 2:
 			return 0.0
@@ -427,12 +499,9 @@ static func _score_title_match(query: String, candidate: String, target_year: St
 	if q_joined == c_joined:
 		return 1.0 + year_bonus
 
-	# Single-word titles (e.g. "Dark", "Lost", "Dune", "Alien") MUST match exactly!
-	# Never match "Dark" -> "The Dark Knight" or "Lost" -> "Lost in Space".
 	if qw.size() == 1:
 		return 0.0
 
-	# Word-set exact overlap (whole words only, never substring!)
 	var c_set: Dictionary = {}
 	for w in cw:
 		c_set[w] = true
@@ -455,13 +524,10 @@ static func _score_title_match(query: String, candidate: String, target_year: St
 	var union_sz := q_set.size() + c_set.size() - inter
 	var jaccard := float(inter) / float(maxi(1, union_sz))
 
-	# Every significant word of a 2-word query must match; for 3+ words allow at most 1 mismatch
 	if sig_q <= 2 and sig_hits < sig_q:
 		return 0.0
 	if sig_q >= 3 and float(sig_hits) / float(sig_q) < 0.80:
 		return 0.0
-
-	# Candidate cannot have lots of unrelated extra words (prevents "Star Wars" -> "Star Wars Holiday Special Lego")
 	if jaccard < 0.72:
 		return 0.0
 
@@ -487,6 +553,7 @@ func _parse_wiki_search(text: String) -> String:
 		return ""
 	var expected := String(_cur_result["title"]) if _imdb_verified else String(_cur_job.get("title", ""))
 	var yr := String(_cur_result["year"]) if _imdb_verified else String(_cur_job.get("year", ""))
+	var is_tv := (String(_cur_result.get("media_type", "")) == "tv") or bool(_cur_job.get("is_tv", false))
 	var best_title := ""
 	var best_sc := 0.0
 	for h in hits:
@@ -494,8 +561,9 @@ func _parse_wiki_search(text: String) -> String:
 			continue
 		var wt := String(h.get("title", ""))
 		var parts := _strip_wiki_disambig(wt)
-		var sc := _score_title_match(expected, String(parts["base"]), yr, "")
-		if sc >= 0.80:
+		var sc := _score_title_match_strict(expected, String(parts["base"]), yr, "") if is_tv else _score_movie_match_relaxed(expected, String(parts["base"]), yr, "")
+		var min_sc := 0.80 if is_tv else 0.60
+		if sc >= min_sc:
 			var dis := String(parts["disambig"])
 			if dis.contains("film") or dis.contains("series") or dis.contains("tv") or dis.contains("anime"):
 				sc += 0.12
@@ -515,7 +583,9 @@ func _parse_wiki_summary(text: String) -> void:
 	var parts := _strip_wiki_disambig(wt)
 	var expected := String(_cur_result["title"]) if _imdb_verified else String(_cur_job.get("title", ""))
 	var yr := String(_cur_result["year"]) if _imdb_verified else String(_cur_job.get("year", ""))
-	if _score_title_match(expected, String(parts["base"]), yr, "") < 0.80:
+	var is_tv := (String(_cur_result.get("media_type", "")) == "tv") or bool(_cur_job.get("is_tv", false))
+	var sc := _score_title_match_strict(expected, String(parts["base"]), yr, "") if is_tv else _score_movie_match_relaxed(expected, String(parts["base"]), yr, "")
+	if sc < (0.80 if is_tv else 0.60):
 		return
 
 	var desc := String(parsed.get("description", ""))
@@ -579,7 +649,6 @@ func _finish_job() -> void:
 		_dirty = true
 		online_metadata_ready.emit(path, _cache[key])
 	else:
-		# Negative-cache unverified filenames so we don't hammer APIs repeatedly (re-tried on '↻ Meta')
 		_cache[key] = { "verified": false }
 		_dirty = true
 	_busy = false

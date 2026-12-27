@@ -75,6 +75,7 @@ var _trigger_was_down := [false, false]
 var _grip_was_down := [false, false]
 var _primary_was_down := [false, false]
 var _secondary_was_down := [false, false]
+var _trackpad_was_down := [false, false]
 var _console_toggle_cooldown := 0.0
 var _console_redraw_dirty := false
 var _console_redraw_cooldown := 0.0
@@ -82,7 +83,7 @@ var _console_disable_timer := -1.0
 var _seek_cooldown := 0.0
 var _vol_cooldown := 0.0
 var _scroll_cooldown := 0.0
-var _stick_cache := [Vector2.ZERO, Vector2.ZERO]
+var _joy_cache := [Vector2.ZERO, Vector2.ZERO]
 var _logged_stick_once := false
 
 
@@ -160,6 +161,7 @@ func _setup_xr_or_desktop() -> void:
 			# nvidia-drm Xid 16 / kwin_wayland pageflip timeouts alongside OpenXR direct mode.
 			DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_MAILBOX)
 			DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_RESIZE_DISABLED, false)
+			DisplayServer.screen_set_keep_on(true)
 			get_viewport().physics_object_picking = false
 			get_viewport().use_xr = true
 			xr_camera.current = true
@@ -253,6 +255,7 @@ func _make_laser_beam(col: Color) -> MeshInstance3D:
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.albedo_color = Color(col.r, col.g, col.b, 0.72)
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.render_priority = 28
 	mi.material_override = mat
 	mi.rotation_degrees.x = 90.0
 	mi.position = Vector3(0, 0, -0.5)
@@ -261,16 +264,35 @@ func _make_laser_beam(col: Color) -> MeshInstance3D:
 
 
 func _make_laser_dot(col: Color) -> MeshInstance3D:
+	# Two-layer always-on-top cursor (dark contrast halo + glowing bright center) rendered ABOVE
+	# the translucent curved console (priority 10) and pop-up VR keyboard!
 	var mi := MeshInstance3D.new()
 	var sp := SphereMesh.new()
-	sp.radius = 0.011
-	sp.height = 0.022
+	sp.radius = 0.0105
+	sp.height = 0.021
 	mi.mesh = sp
 	var mat := StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = col
+	mat.albedo_color = Color(col.r, col.g, col.b, 1.0)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.no_depth_test = true
+	mat.render_priority = 30
 	mi.material_override = mat
+
+	var halo := MeshInstance3D.new()
+	var hsp := SphereMesh.new()
+	hsp.radius = 0.0155
+	hsp.height = 0.031
+	halo.mesh = hsp
+	var hmat := StandardMaterial3D.new()
+	hmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	hmat.albedo_color = Color(0.02, 0.03, 0.05, 0.90)
+	hmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	hmat.no_depth_test = true
+	hmat.render_priority = 29
+	halo.material_override = hmat
+	mi.add_child(halo)
+
 	mi.visible = false
 	return mi
 
@@ -583,9 +605,17 @@ func _process_vr_inputs(_delta: float) -> void:
 		or right_ctrl.is_button_pressed("grip_click") or right_ctrl.get_float("grip") > 0.70
 	)
 
-	# Edge-triggered buttons using Godot 4.8 standard OpenXR action names
+	# Edge-triggered buttons:
+	# - Trackpad click (secondary_click) or A/X button -> Play / Pause
+	# - B/Y or Menu button -> Toggle Console (or Grip + B/Y/Menu -> Recenter)
 	for i in range(2):
 		var c: XRController3D = ctrls[i]
+		var tpad_click := c.is_button_pressed("secondary_click")
+		if tpad_click and not _trackpad_was_down[i]:
+			_pulse_haptic(c)
+			toggle_pause_requested.emit()
+		_trackpad_was_down[i] = tpad_click
+
 		var prim := c.is_button_pressed("ax_button")
 		if prim and not _primary_was_down[i]:
 			_pulse_haptic(c)
@@ -602,18 +632,17 @@ func _process_vr_inputs(_delta: float) -> void:
 				toggle_console_requested.emit()
 		_secondary_was_down[i] = sec
 
-	# Thumbstick/trackpad shortcuts (primary Vector2, fallback secondary Vector2 & live signal cache)
-	var r_stick := _read_stick(right_ctrl, 1)
-	var l_stick := _read_stick(left_ctrl, 0)
+	# Joystick ONLY ("primary" Vector2 — never mixed with trackpad!)
+	var r_joy := _read_joystick(right_ctrl, 1)
+	var l_joy := _read_joystick(left_ctrl, 0)
 
 	if not console_visible:
-		if absf(r_stick.x) > 0.55 and _seek_cooldown <= 0.0:
-			seek_relative_requested.emit(10.0 if r_stick.x > 0.0 else -10.0)
-			_pulse_haptic(right_ctrl, 0.25, 0.03)
+		# Use ONLY joystick Left/Right (either hand) to seek back/forward ±10s!
+		var seek_x := r_joy.x if absf(r_joy.x) > 0.55 else (l_joy.x if absf(l_joy.x) > 0.55 else 0.0)
+		if absf(seek_x) > 0.55 and _seek_cooldown <= 0.0:
+			seek_relative_requested.emit(10.0 if seek_x > 0.0 else -10.0)
+			_pulse_haptic(right_ctrl if absf(r_joy.x) > 0.55 else left_ctrl, 0.25, 0.03)
 			_seek_cooldown = 0.35
-		if absf(l_stick.y) > 0.55 and _vol_cooldown <= 0.0:
-			volume_step_requested.emit(5.0 if l_stick.y > 0.0 else -5.0)
-			_vol_cooldown = 0.14
 		left_laser.visible = false
 		right_laser.visible = false
 		left_dot.visible = false
@@ -622,9 +651,9 @@ func _process_vr_inputs(_delta: float) -> void:
 
 	# Smooth analog joystick scrolling of the active console list (Library / Audio) whenever menu is open!
 	if not _dragging_console:
-		var act_stick := r_stick if _active_hand == 1 else l_stick
-		var oth_stick := l_stick if _active_hand == 1 else r_stick
-		var joy_scroll := act_stick.y if absf(act_stick.y) > 0.18 else (oth_stick.y if absf(oth_stick.y) > 0.18 else 0.0)
+		var act_joy := r_joy if _active_hand == 1 else l_joy
+		var oth_joy := l_joy if _active_hand == 1 else r_joy
+		var joy_scroll := act_joy.y if absf(act_joy.y) > 0.18 else (oth_joy.y if absf(oth_joy.y) > 0.18 else 0.0)
 		if absf(joy_scroll) > 0.18:
 			console_scroll_requested.emit(-joy_scroll * _delta * 960.0)
 
@@ -672,7 +701,7 @@ func _process_vr_inputs(_delta: float) -> void:
 				_set_laser_tint(laser, false)
 				_pulse_haptic(c, 0.20, 0.025)
 			else:
-				var stick_y := r_stick.y if i == 1 else l_stick.y
+				var stick_y := r_joy.y if i == 1 else l_joy.y
 				if absf(stick_y) > 0.25:
 					_drag_dist = clampf(_drag_dist + stick_y * _delta * 1.4, 0.85, 3.2)
 				var new_pos := origin + dir * _drag_dist + _drag_offset
@@ -696,7 +725,7 @@ func _process_vr_inputs(_delta: float) -> void:
 			laser.position = Vector3(0, 0, -dist * 0.5)
 			_set_laser_tint(laser, false)
 			dot.visible = true
-			dot.global_position = hp
+			dot.global_position = hp - dir * 0.010
 
 			var start_grip_drag: bool = grip and not _grip_was_down[i] and not _dragging_console
 			var start_hdr_drag: bool = trig and not _trigger_was_down[i] and vp_pos.y < HEADER_DRAG_PX and vp_pos.x < 780.0 and not _dragging_console
@@ -730,22 +759,19 @@ func _process_vr_inputs(_delta: float) -> void:
 
 
 func _on_ctrl_vec2(action_name: String, val: Vector2, hand_idx: int) -> void:
-	if hand_idx >= 0 and hand_idx < 2:
-		_stick_cache[hand_idx] = val
+	if action_name == "primary" and hand_idx >= 0 and hand_idx < 2:
+		_joy_cache[hand_idx] = val
 		if not _logged_stick_once and val.length_squared() > 0.04:
 			_logged_stick_once = true
 			print("[VRRig] Live joystick vector2 received: hand=", hand_idx, " action=", action_name, " val=", val)
 
 
-func _read_stick(ctrl: XRController3D, hand_idx: int) -> Vector2:
+func _read_joystick(ctrl: XRController3D, hand_idx: int) -> Vector2:
 	if not ctrl:
 		return Vector2.ZERO
 	var best := ctrl.get_vector2("primary")
-	var sec := ctrl.get_vector2("secondary")
-	if sec.length_squared() > best.length_squared():
-		best = sec
 	if hand_idx >= 0 and hand_idx < 2:
-		var cached: Vector2 = _stick_cache[hand_idx]
+		var cached: Vector2 = _joy_cache[hand_idx]
 		if cached.length_squared() > best.length_squared():
 			best = cached
 	return best
