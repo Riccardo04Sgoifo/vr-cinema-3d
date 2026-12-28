@@ -1,0 +1,120 @@
+name: Build & Publish Standalone Linux Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+env:
+  GODOT_TAG: "4.8-stable"
+  GODOT_VER_DIR: "4.8.stable"
+
+jobs:
+  release-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine release version
+        id: ver
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "clean=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++ pkg-config curl unzip \
+            libmpv-dev \
+            libavformat-dev libavcodec-dev libavutil-dev \
+            libegl-dev libgl-dev
+
+      - name: Cache Godot 4.8 binary and export templates
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            /tmp/godot-bin
+            ~/.local/share/godot/export_templates
+          key: godot-${{ env.GODOT_TAG }}-linux-x86_64
+
+      - name: Download Godot 4.8 and Linux export templates
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p /tmp/godot-bin "$HOME/.local/share/godot/export_templates/${GODOT_VER_DIR}"
+          curl -fL "https://github.com/godotengine/godot/releases/download/${GODOT_TAG}/Godot_v${GODOT_TAG}_linux.x86_64.zip" -o /tmp/godot.zip
+          unzip -q -o /tmp/godot.zip -d /tmp/godot-bin
+          chmod +x "/tmp/godot-bin/Godot_v${GODOT_TAG}_linux.x86_64"
+          rm -f /tmp/godot.zip
+
+          curl -fL "https://github.com/godotengine/godot/releases/download/${GODOT_TAG}/Godot_v${GODOT_TAG}_export_templates.tpz" -o /tmp/templates.tpz
+          unzip -q -o /tmp/templates.tpz -d /tmp/templates_unpack
+          mv /tmp/templates_unpack/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_VER_DIR}/"
+          rm -rf /tmp/templates.tpz /tmp/templates_unpack
+
+      - name: Build native libmpv GDExtension
+        run: |
+          ./native/build.sh
+          nm -D godot_app/addons/mpv_cinema/bin/libmpv_cinema.linux.x86_64.so | grep -q "mpv_cinema_library_init"
+
+      - name: Export standalone Linux x86_64 binary
+        run: |
+          GODOT="/tmp/godot-bin/Godot_v${GODOT_TAG}_linux.x86_64"
+          mkdir -p dist/export
+          "$GODOT" --headless --xr-mode off --import --path godot_app
+          "$GODOT" --headless --xr-mode off --export-release "Linux" --path godot_app
+          ls -lh dist/export/
+
+      - name: Package standalone binary & source archives
+        run: |
+          VER="${{ steps.ver.outputs.clean }}"
+          STAGE="dist/vr-cinema-3d-v${VER}-linux-x86_64"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE/samples" "$STAGE/scripts"
+
+          cp -a dist/export/vr-cinema-3d.x86_64 "$STAGE/"
+          if [[ -f dist/export/libmpv_cinema.linux.x86_64.so ]]; then
+            cp -a dist/export/libmpv_cinema.linux.x86_64.so "$STAGE/"
+          else
+            cp -a godot_app/addons/mpv_cinema/bin/libmpv_cinema.linux.x86_64.so "$STAGE/"
+          fi
+          cp -a run.sh install.sh uninstall.sh README.md CHANGELOG.md LICENSE native "$STAGE/"
+          cp -a godot_app/icon.svg "$STAGE/icon.svg"
+          cp -a samples/test_h265_full_sbs.mkv "$STAGE/samples/"
+          cp -a scripts/download_sample_3d.sh "$STAGE/scripts/"
+          chmod +x "$STAGE/vr-cinema-3d.x86_64" "$STAGE/run.sh" "$STAGE/install.sh" "$STAGE/uninstall.sh" "$STAGE/native/build.sh" "$STAGE/scripts/download_sample_3d.sh"
+
+          tar -C dist -czf "dist/vr-cinema-3d-v${VER}-linux-x86_64.tar.gz" "vr-cinema-3d-v${VER}-linux-x86_64"
+          rm -rf "$STAGE" dist/export
+
+          ./scripts/package_release.sh "$VER"
+          (cd dist && sha256sum "vr-cinema-3d-v${VER}-linux-x86_64.tar.gz" "vr-cinema-3d-v${VER}-linux-src.tar.gz" > SHA256SUMS.txt)
+          ls -lh dist/
+          cat dist/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: VR Cinema 3D ${{ steps.ver.outputs.tag }}
+          generate_release_notes: true
+          files: |
+            dist/vr-cinema-3d-v${{ steps.ver.outputs.clean }}-linux-x86_64.tar.gz
+            dist/vr-cinema-3d-v${{ steps.ver.outputs.clean }}-linux-src.tar.gz
+            dist/SHA256SUMS.txt

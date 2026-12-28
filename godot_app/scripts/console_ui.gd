@@ -2238,7 +2238,9 @@ func _rebuild_places_sidebar() -> void:
 				entry = d.get_next()
 			d.list_dir_end()
 
-	var samples_dir := ProjectSettings.globalize_path("res://").simplify_path().get_base_dir().path_join("samples")
+	var exe_samples := OS.get_executable_path().get_base_dir().path_join("samples")
+	var src_samples := ProjectSettings.globalize_path("res://").simplify_path().get_base_dir().path_join("samples")
+	var samples_dir := exe_samples if DirAccess.dir_exists_absolute(exe_samples) else src_samples
 	if DirAccess.dir_exists_absolute(samples_dir):
 		add_place.call("samples", "◆  Samples", samples_dir)
 

@@ -15,24 +15,40 @@ for arg in "$@"; do
   esac
 done
 
-echo "[install] Building native libmpv GDExtension..."
-"$ROOT_DIR/native/build.sh"
-
-echo "[install] Installing VR Cinema 3D to $INSTALL_DIR..."
 rm -rf "$INSTALL_DIR"
 mkdir -p "$INSTALL_DIR" "$BIN_DIR" "$APP_DIR" "$ICON_DIR"
 
-cp -a "$ROOT_DIR/run.sh" "$ROOT_DIR/README.md" "$ROOT_DIR/LICENSE" "$INSTALL_DIR/"
-cp -a "$ROOT_DIR/native" "$INSTALL_DIR/"
-mkdir -p "$INSTALL_DIR/godot_app"
-cp -a "$ROOT_DIR/godot_app/project.godot" \
-      "$ROOT_DIR/godot_app/openxr_action_map.tres" \
-      "$ROOT_DIR/godot_app/icon.svg" \
-      "$ROOT_DIR/godot_app/addons" \
-      "$ROOT_DIR/godot_app/scenes" \
-      "$ROOT_DIR/godot_app/scripts" \
-      "$ROOT_DIR/godot_app/shaders" \
-      "$INSTALL_DIR/godot_app/"
+if [[ -x "$ROOT_DIR/vr-cinema-3d.x86_64" ]]; then
+  echo "[install] Installing standalone VR Cinema 3D (no Godot required) to $INSTALL_DIR..."
+  cp -a "$ROOT_DIR/vr-cinema-3d.x86_64" "$ROOT_DIR/run.sh" "$ROOT_DIR/README.md" "$ROOT_DIR/LICENSE" "$INSTALL_DIR/"
+  [[ -f "$ROOT_DIR/libmpv_cinema.linux.x86_64.so" ]] && cp -a "$ROOT_DIR/libmpv_cinema.linux.x86_64.so" "$INSTALL_DIR/"
+  [[ -f "$ROOT_DIR/uninstall.sh" ]] && cp -a "$ROOT_DIR/uninstall.sh" "$INSTALL_DIR/"
+  [[ -d "$ROOT_DIR/native" ]] && cp -a "$ROOT_DIR/native" "$INSTALL_DIR/"
+  [[ -f "$ROOT_DIR/icon.svg" ]] && cp -f "$ROOT_DIR/icon.svg" "$ICON_DIR/vr-cinema-3d.svg"
+  if [[ -f "$INSTALL_DIR/libmpv_cinema.linux.x86_64.so" ]] && command -v ldd >/dev/null 2>&1 && ldd "$INSTALL_DIR/libmpv_cinema.linux.x86_64.so" 2>/dev/null | grep -q "not found"; then
+    echo "[install] Adapting native libmpv extension to your system libraries..."
+    "$INSTALL_DIR/native/build.sh" "$INSTALL_DIR/libmpv_cinema.linux.x86_64.so"
+  fi
+else
+  echo "[install] Building native libmpv GDExtension..."
+  "$ROOT_DIR/native/build.sh"
+
+  echo "[install] Installing VR Cinema 3D (source mode) to $INSTALL_DIR..."
+  cp -a "$ROOT_DIR/run.sh" "$ROOT_DIR/README.md" "$ROOT_DIR/LICENSE" "$INSTALL_DIR/"
+  [[ -f "$ROOT_DIR/uninstall.sh" ]] && cp -a "$ROOT_DIR/uninstall.sh" "$INSTALL_DIR/"
+  cp -a "$ROOT_DIR/native" "$INSTALL_DIR/"
+  mkdir -p "$INSTALL_DIR/godot_app"
+  cp -a "$ROOT_DIR/godot_app/project.godot" \
+        "$ROOT_DIR/godot_app/openxr_action_map.tres" \
+        "$ROOT_DIR/godot_app/icon.svg" \
+        "$ROOT_DIR/godot_app/addons" \
+        "$ROOT_DIR/godot_app/scenes" \
+        "$ROOT_DIR/godot_app/scripts" \
+        "$ROOT_DIR/godot_app/shaders" \
+        "$INSTALL_DIR/godot_app/"
+  cp -f "$INSTALL_DIR/godot_app/icon.svg" "$ICON_DIR/vr-cinema-3d.svg"
+fi
+
 if [[ -d "$ROOT_DIR/samples" ]]; then
   cp -a "$ROOT_DIR/samples" "$INSTALL_DIR/"
 fi
@@ -42,9 +58,9 @@ if [[ -f "$ROOT_DIR/scripts/download_sample_3d.sh" ]]; then
   chmod +x "$INSTALL_DIR/scripts/download_sample_3d.sh"
 fi
 
-chmod +x "$INSTALL_DIR/run.sh" "$INSTALL_DIR/native/build.sh"
+chmod +x "$INSTALL_DIR/run.sh"
+[[ -f "$INSTALL_DIR/native/build.sh" ]] && chmod +x "$INSTALL_DIR/native/build.sh"
 ln -sfn "$INSTALL_DIR/run.sh" "$BIN_DIR/vr-cinema-3d"
-cp -f "$INSTALL_DIR/godot_app/icon.svg" "$ICON_DIR/vr-cinema-3d.svg"
 
 cat > "$APP_DIR/vr-cinema-3d.desktop" <<EOF
 [Desktop Entry]

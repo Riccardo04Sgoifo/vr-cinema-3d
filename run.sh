@@ -3,7 +3,7 @@ set -euo pipefail
 
 VERSION="1.0.0"
 ROOT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
-SO_PATH="$ROOT_DIR/godot_app/addons/mpv_cinema/bin/libmpv_cinema.linux.x86_64.so"
+STANDALONE_BIN="$ROOT_DIR/vr-cinema-3d.x86_64"
 SRC_PATH="$ROOT_DIR/native/mpv_cinema.cpp"
 
 usage() {
@@ -72,6 +72,29 @@ while (( $# > 0 )); do
   esac
 done
 
+# Prefer discrete NVIDIA GPU on hybrid Optimus laptops so SteamVR & Vulkan don't fall back to iGPU
+if (( NO_NVIDIA_OFFLOAD == 0 )); then
+  if [[ -f /usr/share/glvnd/egl_vendor.d/10_nvidia.json ]] || command -v nvidia-smi >/dev/null 2>&1; then
+    export __NV_PRIME_RENDER_OFFLOAD=1
+    export __VK_LAYER_NV_optimus=NVIDIA_only
+    export __GLX_VENDOR_LIBRARY_NAME=nvidia
+  fi
+fi
+
+# Mode 1: Standalone exported binary (ZERO Godot installation required!)
+if [[ -x "$STANDALONE_BIN" ]]; then
+  SO_PATH="$ROOT_DIR/libmpv_cinema.linux.x86_64.so"
+  if [[ ! -f "$SO_PATH" ]] || (command -v ldd >/dev/null 2>&1 && ldd "$SO_PATH" 2>/dev/null | grep -q "not found"); then
+    if [[ -x "$ROOT_DIR/native/build.sh" ]]; then
+      echo "[run] Building native libmpv extension for your system libraries..."
+      "$ROOT_DIR/native/build.sh" "$SO_PATH"
+    fi
+  fi
+  exec "$STANDALONE_BIN" "${ENGINE_ARGS[@]}" -- "${USER_ARGS[@]}"
+fi
+
+# Mode 2: Source checkout (requires Godot 4.8+)
+SO_PATH="$ROOT_DIR/godot_app/addons/mpv_cinema/bin/libmpv_cinema.linux.x86_64.so"
 GODOT_BIN="${GODOT_BIN:-}"
 if [[ -z "$GODOT_BIN" ]]; then
   for cand in godot godot4; do
@@ -83,24 +106,13 @@ if [[ -z "$GODOT_BIN" ]]; then
 fi
 
 if [[ -z "$GODOT_BIN" ]]; then
-  echo "ERROR: Godot 4.4+ (recommended 4.8+) not found in PATH." >&2
-  echo "Install Godot or set GODOT_BIN=/path/to/godot." >&2
+  echo "ERROR: Godot 4.8+ not found in PATH (or download the standalone binary release)." >&2
   exit 1
 fi
 
-# Auto-build native libmpv GDExtension if missing or source updated
 if [[ ! -f "$SO_PATH" || "$SRC_PATH" -nt "$SO_PATH" ]]; then
   echo "[run] Building native libmpv GDExtension..."
-  "$ROOT_DIR/native/build.sh"
-fi
-
-# Prefer discrete NVIDIA GPU on hybrid Optimus laptops so SteamVR & Godot don't fall back to iGPU
-if (( NO_NVIDIA_OFFLOAD == 0 )); then
-  if [[ -f /usr/share/glvnd/egl_vendor.d/10_nvidia.json ]] || command -v nvidia-smi >/dev/null 2>&1; then
-    export __NV_PRIME_RENDER_OFFLOAD=1
-    export __VK_LAYER_NV_optimus=NVIDIA_only
-    export __GLX_VENDOR_LIBRARY_NAME=nvidia
-  fi
+  "$ROOT_DIR/native/build.sh" "$SO_PATH"
 fi
 
 exec "$GODOT_BIN" "${ENGINE_ARGS[@]}" --path "$ROOT_DIR/godot_app" -- "${USER_ARGS[@]}"

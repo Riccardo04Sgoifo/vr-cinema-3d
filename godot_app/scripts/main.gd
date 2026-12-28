@@ -281,7 +281,9 @@ func _handle_cli_args() -> void:
 		i += 1
 
 	if not capture_dir.is_empty():
-		var sample := ProjectSettings.globalize_path("res://").simplify_path().get_base_dir().path_join("samples/test_h265_full_sbs.mkv")
+		var exe_sample := OS.get_executable_path().get_base_dir().path_join("samples/test_h265_full_sbs.mkv")
+		var src_sample := ProjectSettings.globalize_path("res://").simplify_path().get_base_dir().path_join("samples/test_h265_full_sbs.mkv")
+		var sample := exe_sample if FileAccess.file_exists(exe_sample) else src_sample
 		if file_to_open.is_empty() and FileAccess.file_exists(sample):
 			file_to_open = sample
 		if player:

@@ -15,29 +15,23 @@ A native Linux OpenXR VR 3D movie theater built with **Godot 4.8** and **`libmpv
 - **Curved VR console + pop-up VR keyboard:** Local library (List & Poster Grid, auto IMDb/Wikipedia metadata), **Jellyfin** (LAN/Tailscale auto-discovery, Quick Connect, OS keyring session storage — passwords are never stored), **YouTube** (`yt-dlp`), and PipeWire/Pulse/ALSA audio device & sync controls.
 - **Desktop preview mode:** Runs without a headset (`--desktop`).
 
-## Dependencies
+## Quick Start (No Godot Needed)
 
-Requires **Linux x86_64**, **Godot 4.8+**, `g++`, `pkg-config`, `libmpv`, `ffmpeg`, `libEGL`, `libGL` (optional: `yt-dlp`, `libsecret`/`secret-tool`).
-
-- **Arch / CachyOS / SteamOS:** `sudo pacman -S godot gcc pkgconf mpv ffmpeg libglvnd yt-dlp libsecret`
-- **Ubuntu / Debian:** `sudo apt install g++ pkg-config libmpv-dev libavformat-dev libavcodec-dev libavutil-dev libegl-dev libgl-dev ffmpeg yt-dlp libsecret-tools` *(plus Godot 4.8+)*
-- **Fedora:** `sudo dnf install godot gcc-c++ pkgconf-pkg-config mpv-devel ffmpeg-free-devel mesa-libEGL-devel mesa-libGL-devel yt-dlp libsecret`
-
-## Quick Start
+Download `vr-cinema-3d-v*-linux-x86_64.tar.gz` from [Releases](https://github.com/Riccardo04Sgoifo/vr-cinema-3d/releases), extract it, and run:
 
 ```bash
-git clone https://github.com/Riccardo04Sgoifo/vr-cinema-3d.git
-cd vr-cinema-3d
-./run.sh                    # VR mode (auto-builds native libmpv extension)
-./run.sh --desktop          # Desktop preview mode
+./run.sh                    # Launch in VR (OpenXR)
+./run.sh --desktop          # Desktop preview mode (no headset)
 ./run.sh /path/to/movie.mkv # Play a file directly
+./install.sh                # Optional: app menu launcher + optional CC-BY 3D sample
 ```
 
-Optional desktop menu, `vr-cinema-3d` CLI install, and optional CC-BY 3D sample (*Big Buck Bunny 3D*, 1080p/eye 60fps Full-OU):
-```bash
-./install.sh                    # Prompts to download optional 3D sample (~490 MB)
-./scripts/download_sample_3d.sh # Or download the sample standalone anytime
-```
+Only runtime `mpv` and `ffmpeg` libraries are required (optional: `yt-dlp` for YouTube, `libsecret` for keyring):
+- **Arch / CachyOS / SteamOS:** `sudo pacman -S mpv ffmpeg libglvnd yt-dlp libsecret`
+- **Ubuntu / Debian:** `sudo apt install libmpv2 ffmpeg yt-dlp libsecret-tools`
+- **Fedora:** `sudo dnf install mpv-libs ffmpeg-free yt-dlp libsecret`
+
+*(Building from git source instead? Also install **Godot 4.8+**, `g++`, `pkg-config`, and `-dev`/`-devel` headers for `mpv`, `ffmpeg`, `egl`, `gl`, then run `./run.sh`.)*
 
 ## Controls
 
