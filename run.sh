@@ -149,6 +149,12 @@ if (( DESKTOP_MODE == 0 && NO_AUTOSTART_STEAMVR == 0 )); then
   ensure_steamvr_ready
 fi
 
+# On Wayland desktops, prefer Godot's native Wayland driver in VR mode so the desktop mirror
+# avoids XWayland presentation stalls and supports native MAILBOX / clean minimization.
+if (( DESKTOP_MODE == 0 )) && [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
+  ENGINE_ARGS+=(--display-driver wayland)
+fi
+
 # Prefer discrete NVIDIA GPU on hybrid Optimus laptops so SteamVR & Vulkan don't fall back to iGPU
 if (( NO_NVIDIA_OFFLOAD == 0 )); then
   if [[ -f /usr/share/glvnd/egl_vendor.d/10_nvidia.json ]] || command -v nvidia-smi >/dev/null 2>&1; then

@@ -17,13 +17,16 @@ config/icon="res://icon.svg"
 window/size/viewport_width=1280
 window/size/viewport_height=720
 window/size/resizable=true
-window/vsync/vsync_mode=3
+window/vsync/vsync_mode=0
 
 [rendering]
 
 renderer/rendering_method="mobile"
 anti_aliasing/quality/msaa_3d=1
 environment/defaults/default_clear_color=Color(0.008, 0.009, 0.012, 1)
+rendering_device/staging_buffer/block_size_kb=16384
+rendering_device/staging_buffer/max_size_mb=512
+rendering_device/staging_buffer/texture_upload_region_size_px=4096
 
 [xr]
 

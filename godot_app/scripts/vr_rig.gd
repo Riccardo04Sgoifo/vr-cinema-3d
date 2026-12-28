@@ -157,9 +157,13 @@ func _setup_xr_or_desktop() -> void:
 			xr_active = true
 			xr_iface = found as OpenXRInterface
 			XRServer.clear_reference_frame()
-			# Use VSYNC_MAILBOX (non-blocking) instead of VSYNC_DISABLED (IMMEDIATE tearing) to avoid
-			# nvidia-drm Xid 16 / kwin_wayland pageflip timeouts alongside OpenXR direct mode.
-			DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_MAILBOX)
+			# On native Wayland, MAILBOX is supported natively; on X11 use VSYNC_DISABLED so the
+			# desktop mirror never locks to a mismatched monitor refresh rate. We also minimize
+			# the desktop mirror once OpenXR begins to eliminate KWin/XWayland swapchain stalls.
+			if DisplayServer.get_name() == "Wayland":
+				DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_MAILBOX)
+			else:
+				DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 			DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_RESIZE_DISABLED, false)
 			DisplayServer.screen_set_keep_on(true)
 			get_viewport().physics_object_picking = false
@@ -195,6 +199,9 @@ func _setup_xr_or_desktop() -> void:
 func _on_xr_session_begun() -> void:
 	if xr_iface:
 		xr_iface.set_action_set_active("godot", true)
+	# Minimize desktop mirror window on Linux VR so KWin/XWayland desktop presentation
+	# (e.g. 85 Hz monitor vs 90 Hz HMD) cannot stall OpenXR xrWaitFrame/xrEndFrame.
+	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MINIMIZED)
 	_schedule_auto_recenter()
 
 

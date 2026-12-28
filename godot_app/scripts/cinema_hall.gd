@@ -1372,10 +1372,39 @@ func set_3d_sub_params(depth_m: float, scale_mult: float, y_offset_m: float = 0.
 	screen_dirty = true
 
 
+func _dedup_3d_sub_text(txt: String) -> String:
+	var trimmed := txt.strip_edges()
+	if trimmed.is_empty():
+		return ""
+	# 3D Half-SBS / OU ASS subtitles (e.g. BD3D2MK3D) emit two simultaneous Dialogue events
+	# (one left eye, one right eye) which libmpv's sub-text concatenates with a newline.
+	# Collapse exact repeated half-blocks (1-line or multi-line) into a single clean block.
+	var raw_lines := trimmed.split("\n")
+	var clean_lines: PackedStringArray = []
+	for l in raw_lines:
+		var s := l.strip_edges()
+		if not s.is_empty():
+			clean_lines.append(s)
+	var n := clean_lines.size()
+	if n >= 2 and (n % 2) == 0:
+		var half := n / 2
+		var is_dup := true
+		for i in range(half):
+			if clean_lines[i] != clean_lines[half + i]:
+				is_dup = false
+				break
+		if is_dup:
+			var out: PackedStringArray = []
+			for i in range(half):
+				out.append(clean_lines[i])
+			return "\n".join(out)
+	return trimmed
+
+
 func set_3d_sub_text(txt: String) -> void:
 	if not sub_text_label:
 		return
-	var trimmed := txt.strip_edges()
+	var trimmed := _dedup_3d_sub_text(txt)
 	sub_text_label.text = trimmed
 	sub_text_label.visible = not trimmed.is_empty()
 	if not trimmed.is_empty() and sub_bitmap_mesh:

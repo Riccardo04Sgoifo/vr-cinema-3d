@@ -898,7 +898,7 @@ public:
         mpv_set_option_string(m_mpv, "target-prim", "bt.709");
         mpv_set_option_string(m_mpv, "hdr-compute-peak", "no");
         mpv_set_option_string(m_mpv, "sub-auto", "fuzzy");
-        mpv_set_option_string(m_mpv, "sub-visibility", "yes");
+        mpv_set_option_string(m_mpv, "sub-visibility", "no");
         mpv_set_option_string(m_mpv, "sub-font-size", "42");
         mpv_set_option_string(m_mpv, "audio-client-name", "VR Cinema 3D");
         mpv_set_option_string(m_mpv, "ao", "pipewire,pulse,alsa");
@@ -995,14 +995,21 @@ public:
         }
 
         if (m_pba_inited) {
-            g_api.packed_byte_dtor(&m_y_pba[0]);
-            g_api.packed_byte_dtor(&m_y_pba[1]);
-            g_api.packed_byte_dtor(&m_uv_pba[0]);
-            g_api.packed_byte_dtor(&m_uv_pba[1]);
+            for (int i = 0; i < RING_SLOTS; ++i) {
+                g_api.packed_byte_dtor(&m_y_pba[i]);
+                g_api.packed_byte_dtor(&m_uv_pba[i]);
+                m_y_pba_size[i] = 0;
+                m_uv_pba_size[i] = 0;
+                m_y_pba_ptr[i] = nullptr;
+                m_uv_pba_ptr[i] = nullptr;
+            }
             g_api.packed_byte_dtor(&m_amb_pba);
-            m_y_pba_size[0] = m_y_pba_size[1] = 0;
-            m_uv_pba_size[0] = m_uv_pba_size[1] = 0;
             m_amb_pba_size = 0;
+            m_ring_y_bytes = 0;
+            m_ring_uv_bytes = 0;
+            m_ready_slot = -1;
+            m_main_slot = -1;
+            m_prev_main_slot = -1;
             m_pba_inited = false;
         }
 
@@ -1167,16 +1174,21 @@ public:
     }
 
     void set_sub_visibility(bool visible) {
-        if (!m_mpv) return;
-        int flag = visible ? 1 : 0;
-        mpv_set_property_async(m_mpv, 0, "sub-visibility", MPV_FORMAT_FLAG, &flag);
         m_sub_visible.store(visible);
+        if (!m_mpv) return;
+        if (m_mpv_burnin.load()) {
+            int flag = visible ? 1 : 0;
+            mpv_set_property_async(m_mpv, 0, "sub-visibility", MPV_FORMAT_FLAG, &flag);
+            wake_worker();
+        }
     }
 
     void set_mpv_sub_burnin(bool enabled) {
+        m_mpv_burnin.store(enabled);
         if (!m_mpv) return;
-        int flag = enabled ? 1 : 0;
+        int flag = (enabled && m_sub_visible.load()) ? 1 : 0;
         mpv_set_property_async(m_mpv, 0, "sub-visibility", MPV_FORMAT_FLAG, &flag);
+        wake_worker();
     }
 
     std::string get_sub_text() {
@@ -1212,15 +1224,46 @@ public:
         return false;
     }
 
+    static constexpr int RING_SLOTS = 4;
+
     void ensure_pba_inited_locked() {
         if (!m_pba_inited) {
-            g_api.packed_byte_ctor_default(&m_y_pba[0], nullptr);
-            g_api.packed_byte_ctor_default(&m_y_pba[1], nullptr);
-            g_api.packed_byte_ctor_default(&m_uv_pba[0], nullptr);
-            g_api.packed_byte_ctor_default(&m_uv_pba[1], nullptr);
+            for (int i = 0; i < RING_SLOTS; ++i) {
+                g_api.packed_byte_ctor_default(&m_y_pba[i], nullptr);
+                g_api.packed_byte_ctor_default(&m_uv_pba[i], nullptr);
+            }
             g_api.packed_byte_ctor_default(&m_amb_pba, nullptr);
             m_pba_inited = true;
         }
+    }
+
+    void setup_direct_ring_main(size_t y_bytes, size_t uv_bytes) {
+        std::lock_guard<std::mutex> rlk(m_ring_mtx);
+        std::lock_guard<std::mutex> flk(m_frame_mtx);
+        ensure_pba_inited_locked();
+        for (int i = 0; i < RING_SLOTS; ++i) {
+            if (m_y_pba_size[i] != y_bytes) {
+                GDExtensionInt ns = static_cast<GDExtensionInt>(y_bytes);
+                GDExtensionConstTypePtr args[1] = { &ns };
+                GDExtensionInt r = 0;
+                g_api.packed_byte_resize(&m_y_pba[i], args, &r, 1);
+                m_y_pba_size[i] = y_bytes;
+            }
+            if (m_uv_pba_size[i] != uv_bytes) {
+                GDExtensionInt ns = static_cast<GDExtensionInt>(uv_bytes);
+                GDExtensionConstTypePtr args[1] = { &ns };
+                GDExtensionInt r = 0;
+                g_api.packed_byte_resize(&m_uv_pba[i], args, &r, 1);
+                m_uv_pba_size[i] = uv_bytes;
+            }
+            m_y_pba_ptr[i] = y_bytes > 0 ? g_api.packed_byte_index(&m_y_pba[i], 0) : nullptr;
+            m_uv_pba_ptr[i] = uv_bytes > 0 ? g_api.packed_byte_index(&m_uv_pba[i], 0) : nullptr;
+        }
+        m_ring_y_bytes = y_bytes;
+        m_ring_uv_bytes = uv_bytes;
+        m_ready_slot = -1;
+        m_main_slot = -1;
+        m_prev_main_slot = -1;
     }
 
     void get_ambient_grid(int64_t crop_mode, GDExtensionVariantPtr r_return) {
@@ -1231,20 +1274,49 @@ public:
     }
 
     void get_frame_y_data(GDExtensionVariantPtr r_return) {
+        size_t need_y = 0, need_uv = 0;
+        {
+            std::lock_guard<std::mutex> lk(m_frame_mtx);
+            m_consumed_serial = m_frame_serial.load(std::memory_order_relaxed);
+            ensure_pba_inited_locked();
+            if (m_ready_slot >= 0 && m_ring_y_bytes == m_frame_y_bytes && m_ring_uv_bytes == m_frame_uv_bytes) {
+                m_prev_main_slot = m_main_slot;
+                m_main_slot = m_ready_slot;
+                g_api.variant_destroy(r_return);
+                g_api.variant_from_type[GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY](r_return, &m_y_pba[m_main_slot]);
+                return;
+            }
+            need_y = m_y_cpu.size();
+            need_uv = m_uv_cpu.size();
+        }
+        // First frame (or resolution change): set up direct zero-copy ring on main thread, return initial frame
+        if (need_y > 0 && need_uv > 0) {
+            setup_direct_ring_main(need_y, need_uv);
+            std::lock_guard<std::mutex> lk(m_frame_mtx);
+            m_main_slot = 0;
+            if (m_y_pba_ptr[0] && m_y_cpu.size() == need_y) {
+                std::memcpy(m_y_pba_ptr[0], m_y_cpu.data(), need_y);
+            }
+            if (m_uv_pba_ptr[0] && m_uv_cpu.size() == need_uv) {
+                std::memcpy(m_uv_pba_ptr[0], m_uv_cpu.data(), need_uv);
+            }
+            g_api.variant_destroy(r_return);
+            g_api.variant_from_type[GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY](r_return, &m_y_pba[0]);
+            return;
+        }
         std::lock_guard<std::mutex> lk(m_frame_mtx);
-        m_consumed_serial = m_frame_serial.load(std::memory_order_relaxed);
-        ensure_pba_inited_locked();
-        const int slot = m_y_pba_idx;
-        m_y_pba_idx ^= 1;
-        ret_packed_bytes_slot(r_return, m_y_pba[slot], m_y_pba_size[slot], m_y_cpu.data(), m_y_cpu.size());
+        ret_packed_bytes_slot(r_return, m_y_pba[0], m_y_pba_size[0], m_y_cpu.data(), m_y_cpu.size());
     }
 
     void get_frame_uv_data(GDExtensionVariantPtr r_return) {
         std::lock_guard<std::mutex> lk(m_frame_mtx);
         ensure_pba_inited_locked();
-        const int slot = m_uv_pba_idx;
-        m_uv_pba_idx ^= 1;
-        ret_packed_bytes_slot(r_return, m_uv_pba[slot], m_uv_pba_size[slot], m_uv_cpu.data(), m_uv_cpu.size());
+        if (m_main_slot >= 0 && m_main_slot < RING_SLOTS && m_ring_uv_bytes == m_frame_uv_bytes) {
+            g_api.variant_destroy(r_return);
+            g_api.variant_from_type[GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY](r_return, &m_uv_pba[m_main_slot]);
+            return;
+        }
+        ret_packed_bytes_slot(r_return, m_uv_pba[0], m_uv_pba_size[0], m_uv_cpu.data(), m_uv_cpu.size());
     }
 
     void get_frame_data(GDExtensionVariantPtr r_return) {
@@ -1337,31 +1409,40 @@ private:
     GLuint m_y_tex = 0;
     GLuint m_uv_fbo = 0;
     GLuint m_uv_tex = 0;
-    GLuint m_y_pbos[2] = { 0, 0 };
-    GLuint m_uv_pbos[2] = { 0, 0 };
-    GLuint m_amb_pbos[2] = { 0, 0 };
+    static constexpr int PBO_COUNT = 3;
+    GLuint m_y_pbos[PBO_COUNT] = { 0, 0, 0 };
+    GLuint m_uv_pbos[PBO_COUNT] = { 0, 0, 0 };
+    GLuint m_amb_pbos[PBO_COUNT] = { 0, 0, 0 };
     GLuint m_dummy_vao = 0;
     GLuint m_prog_y = 0;
     GLuint m_prog_uv = 0;
     int m_pbo_write = 0;
-    bool m_pbo_primed = false;
+    int m_pbo_filled = 0;
     int m_gl_w = 0;
     int m_gl_h = 0;
     int m_gl_uv_w = 0;
     int m_gl_uv_h = 0;
 
-    // CPU staged NV12 planes + worker-owned back buffers for lock-free memcpy + swap
+    // CPU staged NV12 planes + 4-slot zero-copy PackedByteArray ring (zero main-thread memcpy!)
+    std::mutex m_ring_mtx;
     std::mutex m_frame_mtx;
     std::vector<uint8_t> m_y_cpu;
     std::vector<uint8_t> m_uv_cpu;
     std::vector<uint8_t> m_y_back;
     std::vector<uint8_t> m_uv_back;
-    GDExtPackedByteArrayStorage m_y_pba[2]{};
-    GDExtPackedByteArrayStorage m_uv_pba[2]{};
-    size_t m_y_pba_size[2] = { 0, 0 };
-    size_t m_uv_pba_size[2] = { 0, 0 };
-    int m_y_pba_idx = 0;
-    int m_uv_pba_idx = 0;
+    GDExtPackedByteArrayStorage m_y_pba[RING_SLOTS]{};
+    GDExtPackedByteArrayStorage m_uv_pba[RING_SLOTS]{};
+    size_t m_y_pba_size[RING_SLOTS] = { 0, 0, 0, 0 };
+    size_t m_uv_pba_size[RING_SLOTS] = { 0, 0, 0, 0 };
+    uint8_t *m_y_pba_ptr[RING_SLOTS] = { nullptr, nullptr, nullptr, nullptr };
+    uint8_t *m_uv_pba_ptr[RING_SLOTS] = { nullptr, nullptr, nullptr, nullptr };
+    size_t m_ring_y_bytes = 0;
+    size_t m_ring_uv_bytes = 0;
+    size_t m_frame_y_bytes = 0;
+    size_t m_frame_uv_bytes = 0;
+    int m_ready_slot = -1;
+    int m_main_slot = -1;
+    int m_prev_main_slot = -1;
     bool m_pba_inited = false;
     int m_frame_w = 0;
     int m_frame_h = 0;
@@ -1394,6 +1475,7 @@ private:
     std::atomic<bool> m_eof{ false };
     std::atomic<bool> m_loaded{ false };
     std::atomic<bool> m_sub_visible{ true };
+    std::atomic<bool> m_mpv_burnin{ false };
 
     std::mutex m_err_mtx;
     std::string m_last_error;
@@ -1662,17 +1744,17 @@ private:
     }
 
     void destroy_gl_buffers() {
-        if (m_y_pbos[0] || m_y_pbos[1]) {
-            m_gl.DeleteBuffers(2, m_y_pbos);
-            m_y_pbos[0] = m_y_pbos[1] = 0;
+        if (m_y_pbos[0] || m_y_pbos[1] || m_y_pbos[2]) {
+            m_gl.DeleteBuffers(PBO_COUNT, m_y_pbos);
+            for (int i = 0; i < PBO_COUNT; ++i) m_y_pbos[i] = 0;
         }
-        if (m_uv_pbos[0] || m_uv_pbos[1]) {
-            m_gl.DeleteBuffers(2, m_uv_pbos);
-            m_uv_pbos[0] = m_uv_pbos[1] = 0;
+        if (m_uv_pbos[0] || m_uv_pbos[1] || m_uv_pbos[2]) {
+            m_gl.DeleteBuffers(PBO_COUNT, m_uv_pbos);
+            for (int i = 0; i < PBO_COUNT; ++i) m_uv_pbos[i] = 0;
         }
-        if (m_amb_pbos[0] || m_amb_pbos[1]) {
-            m_gl.DeleteBuffers(2, m_amb_pbos);
-            m_amb_pbos[0] = m_amb_pbos[1] = 0;
+        if (m_amb_pbos[0] || m_amb_pbos[1] || m_amb_pbos[2]) {
+            m_gl.DeleteBuffers(PBO_COUNT, m_amb_pbos);
+            for (int i = 0; i < PBO_COUNT; ++i) m_amb_pbos[i] = 0;
         }
         if (m_main_fbo) { m_gl.DeleteFramebuffers(1, &m_main_fbo); m_main_fbo = 0; }
         if (m_main_tex) { glDeleteTextures(1, &m_main_tex); m_main_tex = 0; }
@@ -1686,7 +1768,7 @@ private:
         m_gl_h = 0;
         m_gl_uv_w = 0;
         m_gl_uv_h = 0;
-        m_pbo_primed = false;
+        m_pbo_filled = 0;
         m_pbo_write = 0;
     }
 
@@ -1776,14 +1858,14 @@ private:
         }
         m_gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
 
-        // Ping-pong PBOs for Y, UV, and tiny 16x9 ambient sample (zero sync GPU pipeline flushes!)
+        // Triple-buffered PBO ring for Y, UV, and tiny 16x9 ambient sample (zero sync GPU stalls at 90fps!)
         const size_t y_bytes = static_cast<size_t>(w) * static_cast<size_t>(h);
         const size_t uv_bytes = static_cast<size_t>(uv_w) * static_cast<size_t>(uv_h) * 2u;
         const size_t amb_bytes = static_cast<size_t>(AMB_W) * static_cast<size_t>(AMB_H) * 4u;
-        m_gl.GenBuffers(2, m_y_pbos);
-        m_gl.GenBuffers(2, m_uv_pbos);
-        m_gl.GenBuffers(2, m_amb_pbos);
-        for (int i = 0; i < 2; ++i) {
+        m_gl.GenBuffers(PBO_COUNT, m_y_pbos);
+        m_gl.GenBuffers(PBO_COUNT, m_uv_pbos);
+        m_gl.GenBuffers(PBO_COUNT, m_amb_pbos);
+        for (int i = 0; i < PBO_COUNT; ++i) {
             m_gl.BindBuffer(GL_PIXEL_PACK_BUFFER, m_y_pbos[i]);
             m_gl.BufferData(GL_PIXEL_PACK_BUFFER, static_cast<GLsizeiptr>(y_bytes), nullptr, GL_STREAM_READ);
             m_gl.BindBuffer(GL_PIXEL_PACK_BUFFER, m_uv_pbos[i]);
@@ -1797,7 +1879,7 @@ private:
         m_gl_h = h;
         m_gl_uv_w = uv_w;
         m_gl_uv_h = uv_h;
-        m_pbo_primed = false;
+        m_pbo_filled = 0;
         m_pbo_write = 0;
         m_force_sync_readback.store(true);
         return true;
@@ -1894,7 +1976,7 @@ private:
                             refresh_tracks = true;
                             break;
                         case 15:
-                            if (prop->format == MPV_FORMAT_FLAG) m_sub_visible.store(*static_cast<int *>(prop->data) != 0);
+                            // mpv's sub-visibility reflects burn-in state, not logical m_sub_visible
                             break;
                         case 16:
                             if (prop->format == MPV_FORMAT_STRING) {
@@ -1981,10 +2063,10 @@ private:
             m_gl.BindSampler(0, 0);
         }
 
-        const bool sync_now = m_force_sync_readback.exchange(false) || m_paused.load() || !m_pbo_primed;
+        const bool sync_now = m_force_sync_readback.exchange(false) || m_paused.load() || (m_pbo_filled < PBO_COUNT - 1);
         const int write_idx = m_pbo_write;
-        const int read_idx = 1 - m_pbo_write;
-        const int map_idx = sync_now ? write_idx : read_idx;
+        const int oldest_idx = (write_idx + 1) % PBO_COUNT;
+        const int map_idx = sync_now ? write_idx : oldest_idx;
 
         // 1. GPU downsample 16x9 for real-time ambient lighting (async via ping-pong PBO!)
         m_gl.BindFramebuffer(GL_READ_FRAMEBUFFER, m_main_fbo);
@@ -2061,35 +2143,73 @@ private:
             m_amb_grids[2] = g_ou;
         }
 
+        bool wrote_direct = false;
+        int direct_slot = -1;
         bool got_y = false;
-        m_gl.BindBuffer(GL_PIXEL_PACK_BUFFER, m_y_pbos[map_idx]);
-        void *y_ptr = m_gl.MapBuffer(GL_PIXEL_PACK_BUFFER, GL_READ_ONLY);
-        if (y_ptr) {
-            if (m_y_back.size() != y_bytes) m_y_back.resize(y_bytes);
-            std::memcpy(m_y_back.data(), y_ptr, y_bytes);
-            m_gl.UnmapBuffer(GL_PIXEL_PACK_BUFFER);
-            got_y = true;
-        }
-
         bool got_uv = false;
-        m_gl.BindBuffer(GL_PIXEL_PACK_BUFFER, m_uv_pbos[map_idx]);
-        void *uv_ptr = m_gl.MapBuffer(GL_PIXEL_PACK_BUFFER, GL_READ_ONLY);
-        if (uv_ptr) {
-            if (m_uv_back.size() != uv_bytes) m_uv_back.resize(uv_bytes);
-            std::memcpy(m_uv_back.data(), uv_ptr, uv_bytes);
-            m_gl.UnmapBuffer(GL_PIXEL_PACK_BUFFER);
-            got_uv = true;
+        {
+            std::lock_guard<std::mutex> rlk(m_ring_mtx);
+            uint8_t *dst_y = nullptr;
+            uint8_t *dst_uv = nullptr;
+            {
+                std::lock_guard<std::mutex> flk(m_frame_mtx);
+                if (m_ring_y_bytes == y_bytes && m_ring_uv_bytes == uv_bytes) {
+                    for (int s = 0; s < RING_SLOTS; ++s) {
+                        if (s != m_ready_slot && s != m_main_slot && s != m_prev_main_slot &&
+                            m_y_pba_ptr[s] && m_uv_pba_ptr[s]) {
+                            direct_slot = s;
+                            dst_y = m_y_pba_ptr[s];
+                            dst_uv = m_uv_pba_ptr[s];
+                            break;
+                        }
+                    }
+                }
+            }
+
+            m_gl.BindBuffer(GL_PIXEL_PACK_BUFFER, m_y_pbos[map_idx]);
+            void *y_ptr = m_gl.MapBuffer(GL_PIXEL_PACK_BUFFER, GL_READ_ONLY);
+            if (y_ptr) {
+                if (dst_y) {
+                    std::memcpy(dst_y, y_ptr, y_bytes);
+                } else {
+                    if (m_y_back.size() != y_bytes) m_y_back.resize(y_bytes);
+                    std::memcpy(m_y_back.data(), y_ptr, y_bytes);
+                }
+                m_gl.UnmapBuffer(GL_PIXEL_PACK_BUFFER);
+                got_y = true;
+            }
+
+            m_gl.BindBuffer(GL_PIXEL_PACK_BUFFER, m_uv_pbos[map_idx]);
+            void *uv_ptr = m_gl.MapBuffer(GL_PIXEL_PACK_BUFFER, GL_READ_ONLY);
+            if (uv_ptr) {
+                if (dst_uv) {
+                    std::memcpy(dst_uv, uv_ptr, uv_bytes);
+                } else {
+                    if (m_uv_back.size() != uv_bytes) m_uv_back.resize(uv_bytes);
+                    std::memcpy(m_uv_back.data(), uv_ptr, uv_bytes);
+                }
+                m_gl.UnmapBuffer(GL_PIXEL_PACK_BUFFER);
+                got_uv = true;
+            }
+            wrote_direct = (direct_slot >= 0 && got_y && got_uv);
         }
 
-        // Ultra-short (<1us) pointer swap under mutex
+        // Ultra-short (<1us) publish under mutex
         if (got_y && got_uv) {
             std::lock_guard<std::mutex> lk(m_frame_mtx);
-            std::swap(m_y_cpu, m_y_back);
-            std::swap(m_uv_cpu, m_uv_back);
+            if (wrote_direct) {
+                m_ready_slot = direct_slot;
+            } else {
+                std::swap(m_y_cpu, m_y_back);
+                std::swap(m_uv_cpu, m_uv_back);
+                m_ready_slot = -1;
+            }
             m_frame_w = m_gl_w;
             m_frame_h = m_gl_h;
             m_frame_uv_w = m_gl_uv_w;
             m_frame_uv_h = m_gl_uv_h;
+            m_frame_y_bytes = y_bytes;
+            m_frame_uv_bytes = uv_bytes;
             m_frame_serial.fetch_add(1, std::memory_order_release);
         }
 
@@ -2097,8 +2217,10 @@ private:
         m_gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
         glFlush();
 
-        m_pbo_primed = true;
-        m_pbo_write = read_idx;
+        if (m_pbo_filled < PBO_COUNT) {
+            ++m_pbo_filled;
+        }
+        m_pbo_write = oldest_idx;
 
         mpv_render_context_report_swap(m_rctx);
     }

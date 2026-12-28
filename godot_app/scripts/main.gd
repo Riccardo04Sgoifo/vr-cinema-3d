@@ -84,6 +84,9 @@ var sub_visible := true
 var _last_paused_state := false
 var pending_resume_pos := -1.0
 var _ui_sync_timer := 0.0
+var _tracks_poll_timer := 0.0
+var _ambient_poll_timer := 0.0
+var _sub_poll_timer := 0.0
 var _save_timer := 0.0
 var _is_quitting := false
 var _cleaned_up := false
@@ -644,18 +647,22 @@ func _process(delta: float) -> void:
 			_upload_video_frame()
 
 		# Smooth live 16x9 screen bounce lightmap -> ring-free analytic radiosity shader!
-		var crop_mode := 0
-		if current_stereo_resolved == 1 or current_stereo_resolved == 2:
-			crop_mode = 1
-		elif current_stereo_resolved == 3 or current_stereo_resolved == 4:
-			crop_mode = 2
-		var grid: PackedByteArray = player.get_ambient_grid(crop_mode)
-		hall.update_screen_bounce(
-			grid,
-			float(cfg.get("ambient_intensity", 0.85)),
-			delta,
-			float(cfg.get("ambient_smoothing", 0.55))
-		)
+		_ambient_poll_timer += delta
+		if _ambient_poll_timer >= 0.033:
+			var amb_dt := _ambient_poll_timer
+			_ambient_poll_timer = 0.0
+			var crop_mode := 0
+			if current_stereo_resolved == 1 or current_stereo_resolved == 2:
+				crop_mode = 1
+			elif current_stereo_resolved == 3 or current_stereo_resolved == 4:
+				crop_mode = 2
+			var grid: PackedByteArray = player.get_ambient_grid(crop_mode)
+			hall.update_screen_bounce(
+				grid,
+				float(cfg.get("ambient_intensity", 0.85)),
+				amb_dt,
+				float(cfg.get("ambient_smoothing", 0.55))
+			)
 
 		# Always keep house lights strictly synced to real mpv pause state (even with console hidden!)
 		var now_paused: bool = player.is_paused()
@@ -663,14 +670,20 @@ func _process(delta: float) -> void:
 			_last_paused_state = now_paused
 			_update_house_lights_auto()
 
-		# Always detect track-list changes even when console is hidden (enables 3D subs immediately)
-		var tjson_live: String = player.get_tracks_json()
-		if tjson_live != last_tracks_json:
-			last_tracks_json = tjson_live
-			_parse_tracks(tjson_live)
+		# Poll track-list changes at 4 Hz (instead of 90 Hz) to avoid per-frame JSON copies in VR
+		_tracks_poll_timer += delta
+		if _tracks_poll_timer >= 0.25 or last_tracks_json.is_empty():
+			_tracks_poll_timer = 0.0
+			var tjson_live: String = player.get_tracks_json()
+			if tjson_live != last_tracks_json:
+				last_tracks_json = tjson_live
+				_parse_tracks(tjson_live)
 
-		# Update floating 3D stereoscopic subtitles (text Label3D or Blu-ray PGS bitmap)
-		_update_3d_subtitles()
+		# Update floating 3D stereoscopic subtitles at 30 Hz (zero visible latency, 3x less mutex traffic)
+		_sub_poll_timer += delta
+		if _sub_poll_timer >= 0.033:
+			_sub_poll_timer = 0.0
+			_update_3d_subtitles()
 
 		_ui_sync_timer += delta
 		if _ui_sync_timer >= 0.12 and rig.console_visible:
