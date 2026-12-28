@@ -4,12 +4,11 @@ extends Node3D
 # Procedural Multi-Auditorium Real-World Cinema Hall (Ring-Free Analytic Radiosity)
 # - ZERO OmniLight3Ds: all walls, drapes, ceiling, carpet, walnut & tailored fabric chairs
 #   use cinema_surface.gdshader with live 16x9 screen bounce projection + IGN dithering
-# - 5 selectable real-world-inspired auditorium presets:
+# - 4 selectable real-world-inspired auditorium presets:
 #     0: Grand Cinema      (24m wide, 23° stadium rake, 153 seats)
 #     1: Giant Screen      (23.2m wide, steep 28° rake, towering curved screen, 150 seats)
 #     2: Classic Multiplex (20.4m wide, 19° rake, rear balcony, 147 seats)
 #     3: Private VIP       (14.8m wide, 13° gentle rake, wide recliners, 35 seats)
-#     4: Optimal Reference (20.0m wide, 16° rake, 105 seats)
 # - Tailored beveled rough-fabric cinema armchairs with baked crease AO (1 MultiMesh draw call)
 # - Floating 3D stereoscopic subtitle layers (text Label3D + curved Blu-ray PGS bitmap)
 
@@ -104,8 +103,8 @@ const THEATER_PRESETS := [
 		"height": 7.6,
 		"screen_z": -7.8,
 		"screen_y": 3.55,
-		"default_screen_w": 11.2,
-		"max_screen_h": 5.2,
+		"default_screen_w": 9.5,
+		"max_screen_h": 5.8,
 		"default_curve": 0.12,
 		"rake_deg": 13.0,
 		"rows": 5,
@@ -121,32 +120,6 @@ const THEATER_PRESETS := [
 		"wall_col": Color(0.092, 0.088, 0.096),
 		"drape_col": Color(0.17, 0.024, 0.036),
 	},
-	{
-		"name": "Optimal Reference",
-		"short": "Optimal",
-		"half_w": 9.8,
-		"front_z": -10.8,
-		"back_z": 10.0,
-		"height": 9.2,
-		"screen_z": -9.8,
-		"screen_y": 3.45,
-		"default_screen_w": 16.0,
-		"max_screen_h": 7.4,
-		"default_curve": 0.16,
-		"rake_deg": 16.0,
-		"rows": 7,
-		"first_row_z": -2.2,
-		"row_tread": 1.38,
-		"row_riser": 0.40,
-		"center_seats": 11,
-		"wing_seats": 2,
-		"seat_pitch": 0.92,
-		"aisle_gap": 1.05,
-		"has_balcony": false,
-		"seat_col": Color(0.075, 0.082, 0.098),
-		"wall_col": Color(0.034, 0.037, 0.044),
-		"drape_col": Color(0.032, 0.034, 0.042),
-	},
 ]
 
 # Active auditorium dimensions (updated by set_theater_preset)
@@ -159,6 +132,7 @@ var room_height := 11.4
 var screen_center_z := -10.4
 var screen_center_y := 4.8
 var max_screen_h := 7.6
+var stage_apron_top := 0.65
 var seat_presets: Array[Dictionary] = [
 	{ "name": "Front Row", "pos": Vector3(0.0, 1.80, -3.48) },
 	{ "name": "Sweet Spot", "pos": Vector3(0.0, 4.04, 1.80) },
@@ -474,6 +448,7 @@ func set_theater_preset(preset_idx: int) -> Dictionary:
 	screen_center_z = float(p["screen_z"])
 	screen_center_y = float(p["screen_y"])
 	max_screen_h = float(p["max_screen_h"])
+	stage_apron_top = 0.55 if room_height < 8.5 else 0.65
 
 	# Clear old auditorium geometry
 	if auditorium_root != null:
@@ -673,15 +648,16 @@ func _build_shell_and_walls(bay_count: int) -> void:
 			for row_frac in [0.23, 0.50, 0.72]:
 				_batch_box("walnut", Vector3(side * (room_half_w - 0.22), room_height * row_frac, zc), Vector3(0.06, 0.08, bay_len))
 
-	# Pleated velvet proscenium drapes framing the auditorium edges
+	# Sleek pleated velvet proscenium drapes framing the auditorium edges (kept tucked near side walls
+	# so the screen can expand nearly wall-to-wall while always staying 100% visible)
 	for side in [-1.0, 1.0]:
 		var drape := _make_box(
-			Vector3(side * (room_half_w - 0.72), room_height * 0.48, screen_center_z + 0.45),
-			Vector3(1.35, room_height - 0.6, 0.45),
+			Vector3(side * (room_half_w - 0.46), room_height * 0.48, screen_center_z + 0.45),
+			Vector3(0.68, room_height - 0.6, 0.40),
 			velvet_mat,
 			auditorium_root
 		)
-		drape.rotation_degrees.y = side * 12.0
+		drape.rotation_degrees.y = side * 8.0
 
 
 func _build_sconces_geometry(bay_count: int) -> void:
@@ -702,8 +678,7 @@ func _build_stage_and_tiers(p: Dictionary) -> void:
 	# Clean stage apron beneath screen (no yellow LED stripe)
 	var apron_depth := 3.0
 	var apron_z := screen_center_z + 0.45
-	var apron_top := maxf(0.45, screen_center_y - max_screen_h * 0.5 - 0.35)
-	apron_top = minf(apron_top, 0.72)
+	var apron_top := stage_apron_top
 	_batch_box("carpet", Vector3(0, apron_top * 0.5, apron_z), Vector3(room_half_w * 2.0, apron_top, apron_depth))
 	_batch_box("walnut", Vector3(0, apron_top + 0.02, apron_z + apron_depth * 0.5 - 0.04), Vector3(room_half_w * 2.0, 0.06, 0.14))
 
@@ -742,9 +717,9 @@ func _build_stage_and_tiers(p: Dictionary) -> void:
 		var balc_depth := maxf(2.0, (room_back_z - 0.2) - balc_front)
 		var balc_zc := balc_front + balc_depth * 0.5
 		_batch_box("carpet", Vector3(0, balc_y - 0.22, balc_zc), Vector3(room_half_w * 2.0 - 0.3, 0.44, balc_depth))
-		_batch_box("acoustic", Vector3(0, balc_y + 0.40, balc_front + 0.11), Vector3(room_half_w * 2.0 - 0.4, 0.80, 0.22))
-		_batch_box("walnut", Vector3(0, balc_y + 0.83, balc_front + 0.11), Vector3(room_half_w * 2.0 - 0.4, 0.08, 0.30))
-		_batch_box("brass", Vector3(0, balc_y + 0.88, balc_front + 0.11), Vector3(room_half_w * 2.0 - 0.4, 0.03, 0.09))
+		_batch_box("acoustic", Vector3(0, balc_y + 0.34, balc_front + 0.11), Vector3(room_half_w * 2.0 - 0.4, 0.68, 0.22))
+		_batch_box("walnut", Vector3(0, balc_y + 0.71, balc_front + 0.11), Vector3(room_half_w * 2.0 - 0.4, 0.08, 0.30))
+		_batch_box("brass", Vector3(0, balc_y + 0.76, balc_front + 0.11), Vector3(room_half_w * 2.0 - 0.4, 0.03, 0.09))
 
 
 # ============================================================================
@@ -1243,26 +1218,48 @@ func _build_curved_plane_mesh(w: float, h: float, max_sag: float, segs: int = 32
 	return st.commit()
 
 
+func get_screen_width_bounds(aspect: float) -> Vector2:
+	# Exact unobstructed opening of the active room (leaving a small velvet curtain frame on each side,
+	# staying strictly above the stage apron and strictly below the ceiling beams).
+	var asp := clampf(aspect, 1.0, 3.2)
+	var max_w_room := room_half_w * 2.0 - 2.20
+	var y_min := stage_apron_top + 0.32
+	var y_max := room_height - 0.92
+	var max_h_room := maxf(2.0, y_max - y_min)
+	var raw_max_w := minf(max_w_room, max_h_room * asp)
+	# Floor to 0.25m slider steps so the slider maximum matches the exact physical maximum width
+	var max_w := maxf(6.0, floorf(raw_max_w * 4.0) * 0.25)
+	var min_w := minf(6.0, max_w * 0.5)
+	return Vector2(min_w, max_w)
+
+
 func _rebuild_screen_geometry(immediate: bool) -> void:
 	if immediate:
 		current_screen_width = target_screen_width
 		current_screen_aspect = target_screen_aspect
 		current_curve = target_curve
 
-	var max_w := room_half_w * 2.0 - 1.6
-	var w := minf(current_screen_width, max_w)
+	var max_w_room := room_half_w * 2.0 - 2.20
+	var y_min := stage_apron_top + 0.32
+	var y_max := room_height - 0.92
+	var max_h_room := maxf(2.0, y_max - y_min)
+
+	var w := minf(current_screen_width, max_w_room)
 	var h := w / maxf(current_screen_aspect, 0.5)
-	if h > max_screen_h:
-		h = max_screen_h
+	if h > max_h_room:
+		h = max_h_room
 		w = h * current_screen_aspect
+
+	# Automatically keep the full screen height strictly inside [y_min, y_max] (never clipped by stage or ceiling!)
+	var eff_y := clampf(screen_center_y, y_min + h * 0.5, y_max - h * 0.5)
 
 	var max_sag := current_curve * 1.55
 	screen_mesh_inst.mesh = _build_curved_plane_mesh(w, h, max_sag, 32)
-	screen_mesh_inst.position = Vector3(0, screen_center_y, screen_center_z)
+	screen_mesh_inst.position = Vector3(0, eff_y, screen_center_z)
 
 	# Sync analytic shader uniforms so screen radiosity matches exact live screen size & curve!
 	for sm in _surface_mats:
-		sm.set_shader_parameter("screen_center", Vector3(0.0, screen_center_y, screen_center_z))
+		sm.set_shader_parameter("screen_center", Vector3(0.0, eff_y, screen_center_z))
 		sm.set_shader_parameter("screen_half_size", Vector2(w * 0.5, h * 0.5))
 		sm.set_shader_parameter("screen_curve_sag", max_sag)
 
@@ -1272,45 +1269,46 @@ func _rebuild_screen_geometry(immediate: bool) -> void:
 	var half_h := h * 0.5
 
 	(bezel_top.mesh as BoxMesh).size = Vector3(w + 0.48, 0.24, 0.20)
-	bezel_top.position = Vector3(0, screen_center_y + half_h + 0.12, screen_center_z - 0.12)
+	bezel_top.position = Vector3(0, eff_y + half_h + 0.12, screen_center_z - 0.12)
 
 	(bezel_bottom.mesh as BoxMesh).size = Vector3(w + 0.48, 0.24, 0.20)
-	bezel_bottom.position = Vector3(0, screen_center_y - half_h - 0.12, screen_center_z - 0.12)
+	bezel_bottom.position = Vector3(0, eff_y - half_h - 0.12, screen_center_z - 0.12)
 
 	(bezel_left.mesh as BoxMesh).size = Vector3(0.24, h + 0.48, 0.24)
-	bezel_left.position = Vector3(-half_w - 0.12, screen_center_y, edge_z)
+	bezel_left.position = Vector3(-half_w - 0.12, eff_y, edge_z)
 
 	(bezel_right.mesh as BoxMesh).size = Vector3(0.24, h + 0.48, 0.24)
-	bezel_right.position = Vector3(half_w + 0.12, screen_center_y, edge_z)
+	bezel_right.position = Vector3(half_w + 0.12, eff_y, edge_z)
 
-	var left_span := maxf(0.5, room_half_w - half_w - 0.02)
+	var left_span := maxf(0.18, (room_half_w - 0.18) - (half_w + 0.22))
 	(curtain_left.mesh as BoxMesh).size = Vector3(left_span, room_height, 0.28)
-	curtain_left.position = Vector3(-half_w - 0.18 - left_span * 0.5, room_height * 0.5, edge_z + 0.10)
+	curtain_left.position = Vector3(-half_w - 0.22 - left_span * 0.5, room_height * 0.5, edge_z + 0.10)
 
 	(curtain_right.mesh as BoxMesh).size = Vector3(left_span, room_height, 0.28)
-	curtain_right.position = Vector3(half_w + 0.18 + left_span * 0.5, room_height * 0.5, edge_z + 0.10)
+	curtain_right.position = Vector3(half_w + 0.22 + left_span * 0.5, room_height * 0.5, edge_z + 0.10)
 
-	var top_span := maxf(0.4, room_height - (screen_center_y + half_h))
+	var top_span := maxf(0.12, room_height - (eff_y + half_h + 0.20))
 	(curtain_top.mesh as BoxMesh).size = Vector3(room_half_w * 2.0, top_span, 0.24)
-	curtain_top.position = Vector3(0, screen_center_y + half_h + 0.20 + top_span * 0.5, screen_center_z - 0.18)
+	curtain_top.position = Vector3(0, eff_y + half_h + 0.20 + top_span * 0.5, screen_center_z - 0.18)
 
-	var bot_span := maxf(0.2, (screen_center_y - half_h) - 0.45)
+	var bot_span := maxf(0.04, (eff_y - half_h - 0.20) - stage_apron_top)
 	(curtain_bottom.mesh as BoxMesh).size = Vector3(room_half_w * 2.0, bot_span, 0.24)
-	curtain_bottom.position = Vector3(0, 0.45 + bot_span * 0.5, screen_center_z - 0.18)
+	curtain_bottom.position = Vector3(0, stage_apron_top + bot_span * 0.5, screen_center_z - 0.18)
 
-	_update_3d_sub_transform(w, h, max_sag)
+	_update_3d_sub_transform(w, h, max_sag, eff_y)
 
 
-func _update_3d_sub_transform(w: float, h: float, max_sag: float) -> void:
+func _update_3d_sub_transform(w: float, h: float, max_sag: float, eff_y: float = -999.0) -> void:
 	if not sub_bitmap_mesh or not sub_text_label:
 		return
+	var cy := screen_center_y if eff_y < -100.0 else eff_y
 	var z_sub := screen_center_z + sub_depth_m
 	var sw := w * clampf(sub_scale_mult, 0.6, 1.6)
 	var sh := h * clampf(sub_scale_mult, 0.6, 1.6)
 	sub_bitmap_mesh.mesh = _build_curved_plane_mesh(sw, sh, max_sag * 0.65, 20)
-	sub_bitmap_mesh.position = Vector3(0, screen_center_y - h * 0.04 + sub_y_offset_m, z_sub)
+	sub_bitmap_mesh.position = Vector3(0, cy - h * 0.04 + sub_y_offset_m, z_sub)
 
-	sub_text_label.position = Vector3(0, screen_center_y - h * 0.41 + sub_y_offset_m, z_sub)
+	sub_text_label.position = Vector3(0, cy - h * 0.41 + sub_y_offset_m, z_sub)
 	sub_text_label.pixel_size = 0.0046 * clampf(sub_scale_mult, 0.6, 1.6)
 
 
@@ -1350,8 +1348,9 @@ func set_screen_shader_params(
 
 
 func set_screen_geometry(width_m: float, aspect: float, curve_01: float) -> void:
-	target_screen_width = clampf(width_m, 8.0, 20.5)
 	target_screen_aspect = clampf(aspect, 1.0, 3.2)
+	var bounds := get_screen_width_bounds(target_screen_aspect)
+	target_screen_width = clampf(width_m, bounds.x, bounds.y)
 	target_curve = clampf(curve_01, 0.0, 1.0)
 
 

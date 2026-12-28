@@ -503,11 +503,12 @@ func _format_theater_spec(info: Dictionary) -> String:
 
 
 func _on_theater_preset_changed(idx: int) -> void:
-	cfg["theater_preset"] = idx
-	var info := hall.set_theater_preset(idx)
+	var safe_idx := clampi(idx, 0, CinemaHall.THEATER_PRESETS.size() - 1)
+	cfg["theater_preset"] = safe_idx
+	var info := hall.set_theater_preset(safe_idx)
 	cfg["screen_size"] = float(info["default_screen_w"])
 	cfg["screen_curve"] = float(info["default_curve"])
-	ui.set_theater_active(idx)
+	ui.set_theater_active(safe_idx)
 	ui.set_screen_sliders_display(float(cfg["screen_size"]), float(cfg["screen_curve"]))
 	ui.set_theater_spec(_format_theater_spec(info))
 	_resolve_stereo_and_aspect()
@@ -520,7 +521,9 @@ func _on_theater_preset_changed(idx: int) -> void:
 
 
 func _apply_all_settings() -> void:
-	var th_info := hall.set_theater_preset(int(cfg.get("theater_preset", 0)))
+	var safe_preset := clampi(int(cfg.get("theater_preset", 0)), 0, CinemaHall.THEATER_PRESETS.size() - 1)
+	cfg["theater_preset"] = safe_preset
+	var th_info := hall.set_theater_preset(safe_preset)
 	ui.apply_settings_to_controls(cfg)
 	ui.set_theater_spec(_format_theater_spec(th_info))
 	rig.set_seat_position(hall.get_seat_position(int(cfg.get("seat_idx", 1))), true)
@@ -1121,7 +1124,11 @@ func _resolve_stereo_and_aspect() -> void:
 		elif current_stereo_resolved == 4:
 			eff_aspect = video_aspect * 2.0
 
-	hall.set_screen_geometry(float(cfg.get("screen_size", 16.5)), eff_aspect, float(cfg.get("screen_curve", 0.18)))
+	var bounds := hall.get_screen_width_bounds(eff_aspect)
+	var eff_w := clampf(float(cfg.get("screen_size", 16.5)), bounds.x, bounds.y)
+	cfg["screen_size"] = eff_w
+	ui.set_screen_size_range(bounds.x, bounds.y, eff_w)
+	hall.set_screen_geometry(eff_w, eff_aspect, float(cfg.get("screen_curve", 0.18)))
 	_push_shader_params()
 
 

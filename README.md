@@ -11,7 +11,7 @@ A native Linux OpenXR VR 3D movie theater.
 ## Features
 - **Full-resolution 3D & modern codecs:** Hardware-decoded H.265/HEVC (10-bit HDR), AV1, and H.264 in **Full-SBS**, **Half-SBS**, **Full-OU**, **Half-OU**, and **2D**.
 - **3D subtitles:** Floating stereoscopic text (`SRT`/`ASS`/`VTT`) and Blu-ray bitmap (`PGS`) subtitles with adjustable depth, height, and scale.
-- **5 auditoriums:** Grand Cinema, Giant Screen, Classic Multiplex, Private VIP, and Optimal Reference with live screen-bounce lighting, masking curtains, and a projector beam.
+- **4 auditoriums:** Grand Cinema, Giant Screen, Classic Multiplex, and Private VIP with live screen-bounce lighting, masking curtains, and a projector beam.
 - **Local, Jellyfin & YouTube playback:** Browse local folders (List & Poster Grid with automatic metadata), connect to **Jellyfin** (LAN/Tailscale discovery, Quick Connect, OS keyring login), or stream **YouTube** (`yt-dlp`).
 - **VR console & audio controls:** Curved VR interface with pop-up keyboard, audio output picker (PipeWire/PulseAudio/ALSA), track selection, and sync delay.
 - **Desktop preview mode:** Runs without a headset (`--desktop`).

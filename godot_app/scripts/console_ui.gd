@@ -62,7 +62,7 @@ const VIDEO_EXTS := ["mkv", "mp4", "mov", "webm", "avi", "m4v", "ts", "m2ts", "m
 const STEREO_LABELS := { -1: "Auto", 0: "2D", 1: "Half-SBS", 2: "Full-SBS", 3: "Half-OU", 4: "Full-OU" }
 const ASPECT_LABELS := ["Auto", "16:9", "2.39:1", "1.85:1", "4:3"]
 const PREVIEW_LABELS := ["Left Eye", "Right Eye", "Anaglyph", "Raw Split"]
-const THEATER_NAMES := ["Grand", "Giant", "Multiplex", "VIP", "Optimal"]
+const THEATER_NAMES := ["Grand", "Giant", "Multiplex", "VIP"]
 const SEAT_NAMES := ["Front", "Sweet Spot", "Rear", "Top Row"]
 const AUDIO_CHANNEL_OPTIONS := [
 	{ "label": "Auto", "value": "auto-safe" },
@@ -1105,7 +1105,7 @@ func _build_cinema_tab() -> Control:
 		aspect_btns.append(b)
 	_set_aspect_active(0)
 
-	screen_size_slider = _add_labeled_slider(c1, "screen_size", "Screen Size", 8.0, 20.5, 0.25, 16.5, "%.1f m", func(v): screen_size_changed.emit(v))
+	screen_size_slider = _add_labeled_slider(c1, "screen_size", "Screen Size", 6.0, 22.0, 0.25, 16.5, "%.1f m", func(v): screen_size_changed.emit(v))
 	screen_curve_slider = _add_labeled_slider(c1, "screen_curve", "Screen Curve", 0.0, 1.0, 0.02, 0.18, "%d%%", func(v): screen_curve_changed.emit(v), 100.0)
 
 	c1.add_child(HSeparator.new())
@@ -1453,8 +1453,9 @@ func _cycle_stereo_mode() -> void:
 
 
 func set_theater_active(idx: int) -> void:
+	var clamped := clampi(idx, 0, maxi(theater_btns.size() - 1, 0))
 	for i in range(theater_btns.size()):
-		_style_button(theater_btns[i], i == idx, 14, 5)
+		_style_button(theater_btns[i], i == clamped, 14, 5)
 
 
 func set_theater_spec(text: String) -> void:
@@ -1462,11 +1463,22 @@ func set_theater_spec(text: String) -> void:
 		theater_spec_label.text = text
 
 
+func set_screen_size_range(min_w: float, max_w: float, current_w: float) -> void:
+	if screen_size_slider:
+		screen_size_slider.min_value = min_w
+		screen_size_slider.max_value = max_w
+		var cw := clampf(current_w, min_w, max_w)
+		screen_size_slider.set_value_no_signal(cw)
+		var info: Dictionary = _val_labels["screen_size"]
+		(info["label"] as Label).text = String(info["fmt"]) % (cw * float(info["scale"]))
+
+
 func set_screen_sliders_display(w: float, curve: float) -> void:
 	if screen_size_slider:
-		screen_size_slider.set_value_no_signal(w)
+		var cw := clampf(w, screen_size_slider.min_value, screen_size_slider.max_value)
+		screen_size_slider.set_value_no_signal(cw)
 		var info: Dictionary = _val_labels["screen_size"]
-		(info["label"] as Label).text = String(info["fmt"]) % (w * float(info["scale"]))
+		(info["label"] as Label).text = String(info["fmt"]) % (cw * float(info["scale"]))
 	if screen_curve_slider:
 		screen_curve_slider.set_value_no_signal(curve)
 		var info2: Dictionary = _val_labels["screen_curve"]
