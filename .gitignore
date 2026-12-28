@@ -7,6 +7,9 @@ godot_app/addons/mpv_cinema/bin/*.so
 *.o
 *.a
 
+# Release packaging output
+dist/
+
 # User runtime caches / logs / temporary files
 *~
 *.swp

@@ -1281,39 +1281,30 @@ func _process_capture_shots(delta: float) -> void:
 				hall.set_house_lights(0.88, true)
 				rig.set_seat_position(hall.get_seat_position(1), true)
 				_set_console_visible(true)
-				ui.set_tab(0)
-				ui.show_jellyfin()
-				ui.set_jellyfin_discovered_servers([
-					{ "name": "HomeJellyfin", "url": "http://192.168.1.42:8096", "version": "10.9.11" },
-					{ "name": "NAS-Media", "url": "http://192.168.1.90:8096", "version": "10.10.3" },
-				])
-				ui.vr_keyboard.open_for(ui._jf_url_edit, "JELLYFIN SERVER URL")
-				ui.vr_keyboard._insert_text("http://192.168.1.42:8096")
+				ui.set_tab(1)
 				rig.request_console_redraw()
 				capture_phase = 4
 				capture_timer = 0.0
 		4:
 			if capture_timer >= 0.55:
-				_save_shot("shot_jellyfin_keyboard.png")
-				ui.show_youtube()
-				ui.vr_keyboard.open_for(ui._yt_search_edit, "YOUTUBE SEARCH / URL")
-				ui.vr_keyboard._insert_text("4K HDR Demo")
+				_save_shot("shot_cinema_settings.png")
+				ui.set_tab(0)
+				ui.show_jellyfin()
+				ui._jf_url_edit.text = ""
+				ui.set_jellyfin_discovered_servers([
+					{ "name": "HomeJellyfin", "url": "http://192.168.1.42:8096", "version": "10.10.3" },
+					{ "name": "NAS-Media", "url": "http://192.168.1.90:8096", "version": "10.10.3" },
+				])
+				ui.vr_keyboard.open_for(ui._jf_url_edit, "JELLYFIN SERVER URL")
 				rig.request_console_redraw()
 				capture_phase = 5
 				capture_timer = 0.0
 		5:
 			if capture_timer >= 0.55:
-				_save_shot("shot_youtube_keyboard.png")
+				_save_shot("shot_jellyfin_keyboard.png")
 				ui.close_vr_keyboard()
-				var docs_dir := OS.get_environment("HOME").path_join("Documents")
-				ui.browse_directory(docs_dir if DirAccess.dir_exists_absolute(docs_dir) else OS.get_environment("HOME"))
-				rig.request_console_redraw()
-				capture_phase = 6
-				capture_timer = 0.0
-		6:
-			if capture_timer >= 1.5:
-				_save_shot("shot_library_sorted.png")
 				print("[Capture] Saved verification screenshots to ", capture_dir)
+				_clean_quit()
 				capture_phase = 0
 				_clean_quit()
 

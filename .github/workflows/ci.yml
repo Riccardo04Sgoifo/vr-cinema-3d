@@ -1,0 +1,37 @@
+name: Linux Build & Verification
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-native:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++ pkg-config \
+            libmpv-dev \
+            libavformat-dev libavcodec-dev libavutil-dev \
+            libegl-dev libgl-dev
+
+      - name: Lint shell scripts
+        run: |
+          bash -n run.sh install.sh uninstall.sh native/build.sh scripts/package_release.sh
+
+      - name: Build native libmpv GDExtension
+        run: |
+          ./native/build.sh
+          nm -D godot_app/addons/mpv_cinema/bin/libmpv_cinema.linux.x86_64.so | grep -q "mpv_cinema_library_init"
+
+      - name: Test release tarball packaging
+        run: |
+          ./scripts/package_release.sh ci-test
+          tar -tzf dist/vr-cinema-3d-vci-test-linux-x86_64.tar.gz | head -n 40

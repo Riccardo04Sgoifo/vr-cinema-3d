@@ -4,7 +4,7 @@ extends Node
 # Async Jellyfin REST API Client (Jellyfin 10.9 - 12.x+) + Local/Tailscale Auto-Discovery + OS Keyring
 # Security guarantees:
 # - Passwords are NEVER stored anywhere (sent once to /Users/AuthenticateByName and discarded immediately).
-# - Session AccessTokens are stored ONLY in the encrypted OS keyring (/usr/bin/secret-tool via stdin pipe,
+# - Session AccessTokens are stored ONLY in the encrypted OS keyring (secret-tool via stdin pipe,
 #   never in argv or plaintext JSON). If no keyring daemon is available, tokens remain in RAM for the session only.
 # - Stream URLs and poster requests authenticate via HTTP Authorization headers (never ?api_key= in URLs/logs).
 # - Supports password-free VR login via Jellyfin Quick Connect!
@@ -18,7 +18,16 @@ signal poster_ready(item_id: String, tex: ImageTexture)
 
 const POSTER_DIR := "user://jf_posters"
 const CLIENT_HEADER := "MediaBrowser Client=\"VRCinema3D\", Device=\"LinuxVR\", DeviceId=\"vrcinema3d-linux\", Version=\"1.0.0\""
-const SECRET_TOOL := "/usr/bin/secret-tool"
+
+static func _find_executable(bin_name: String) -> String:
+	for dir_p in OS.get_environment("PATH").split(":", false):
+		var cand := dir_p.path_join(bin_name)
+		if FileAccess.file_exists(cand):
+			return cand
+	for fallback in ["/usr/bin/" + bin_name, "/usr/local/bin/" + bin_name]:
+		if FileAccess.file_exists(fallback):
+			return fallback
+	return ""
 
 var server_url := ""
 var access_token := ""
@@ -120,7 +129,7 @@ static func normalize_server_url(raw: String) -> String:
 	var has_scheme := s.begins_with("http://") or s.begins_with("https://")
 	if not has_scheme:
 		s = "http://" + s
-	# If user typed a bare IP/host with no port (e.g. 192.168.1.185), default to Jellyfin's 8096
+	# If user typed a bare IP/host with no port (e.g. 192.168.1.10), default to Jellyfin's 8096
 	var after_scheme := s.substr(s.find("://") + 3)
 	var host_part := after_scheme.split("/")[0]
 	if not host_part.contains(":") and not host_part.is_empty():
@@ -154,16 +163,17 @@ static func _apply_tls_for_url(req: HTTPRequest, url: String) -> void:
 
 
 # ============================================================================
-# Encrypted OS Keyring Storage (freedesktop Secret Service via /usr/bin/secret-tool)
+# Encrypted OS Keyring Storage (freedesktop Secret Service via secret-tool)
 # Token is ONLY piped via stdin — NEVER passed in CLI arguments or written to JSON!
 # ============================================================================
 
 func save_session_to_keyring() -> bool:
 	if server_url.is_empty() or username.is_empty() or access_token.is_empty():
 		return false
-	if not FileAccess.file_exists(SECRET_TOOL):
+	var st_bin := _find_executable("secret-tool")
+	if st_bin.is_empty():
 		return false
-	var pipe := OS.execute_with_pipe(SECRET_TOOL, [
+	var pipe := OS.execute_with_pipe(st_bin, [
 		"store",
 		"--label=VR Cinema 3D Jellyfin Session",
 		"application", "vr-cinema-3d",
@@ -181,10 +191,11 @@ func save_session_to_keyring() -> bool:
 
 
 func _keyring_lookup(url: String, uname: String) -> String:
-	if url.is_empty() or uname.is_empty() or not FileAccess.file_exists(SECRET_TOOL):
+	var st_bin := _find_executable("secret-tool")
+	if url.is_empty() or uname.is_empty() or st_bin.is_empty():
 		return ""
 	var out: Array = []
-	var rc := OS.execute(SECRET_TOOL, [
+	var rc := OS.execute(st_bin, [
 		"lookup",
 		"application", "vr-cinema-3d",
 		"service", "jellyfin-token",
@@ -197,9 +208,10 @@ func _keyring_lookup(url: String, uname: String) -> String:
 
 
 func clear_keyring_session() -> void:
-	if server_url.is_empty() or username.is_empty() or not FileAccess.file_exists(SECRET_TOOL):
+	var st_bin := _find_executable("secret-tool")
+	if server_url.is_empty() or username.is_empty() or st_bin.is_empty():
 		return
-	OS.execute(SECRET_TOOL, [
+	OS.execute(st_bin, [
 		"clear",
 		"application", "vr-cinema-3d",
 		"service", "jellyfin-token",
@@ -370,10 +382,11 @@ static func _get_local_ipv4_prefixes() -> Array[String]:
 
 static func _get_tailscale_peer_ips() -> Array[String]:
 	var ips: Array[String] = []
-	if not FileAccess.file_exists("/usr/bin/tailscale"):
+	var ts_bin := _find_executable("tailscale")
+	if ts_bin.is_empty():
 		return ips
 	var out: Array = []
-	if OS.execute("/usr/bin/tailscale", ["status", "--json"], out) != 0 or out.is_empty():
+	if OS.execute(ts_bin, ["status", "--json"], out) != 0 or out.is_empty():
 		return ips
 	var parsed = JSON.parse_string(String(out[0]))
 	if not (parsed is Dictionary):
