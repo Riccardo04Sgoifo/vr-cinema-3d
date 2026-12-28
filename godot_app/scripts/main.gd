@@ -1257,7 +1257,7 @@ func _process_capture_shots(delta: float) -> void:
 				if player and not sub_tracks.is_empty():
 					_toggle_sub_visibility()
 			if capture_timer >= 1.8 and rd_tex_y[0].is_valid():
-				_save_shot("shot_dolby_playing.png")
+				_save_shot("shot_cinema_playing.png")
 				if player:
 					player.set_paused(true)
 				hall.set_house_lights(0.88, true)
@@ -1265,7 +1265,7 @@ func _process_capture_shots(delta: float) -> void:
 				capture_timer = 0.0
 		2:
 			if capture_timer >= 0.55:
-				_save_shot("shot_dolby_paused.png")
+				_save_shot("shot_cinema_paused.png")
 				# Turn camera around toward rear projection booth to verify volumetric projector beam + carpet + rough walls!
 				if player:
 					player.set_paused(false)

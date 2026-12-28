@@ -4,11 +4,12 @@ extends Node3D
 # Procedural Multi-Auditorium Real-World Cinema Hall (Ring-Free Analytic Radiosity)
 # - ZERO OmniLight3Ds: all walls, drapes, ceiling, carpet, walnut & tailored fabric chairs
 #   use cinema_surface.gdshader with live 16x9 screen bounce projection + IGN dithering
-# - 4 selectable real-world-inspired auditorium presets:
-#     0: Dolby Cinema (24m wide, 23° stadium rake, ~220 seats)
-#     1: IMAX GT      (23.2m wide, steep 28° rake, towering curved screen, ~198 seats)
-#     2: Multiplex    (20.4m wide, 19° rake, rear balcony, ~190+ seats)
-#     3: Private VIP  (14.8m wide, 13° gentle rake, wide recliners, ~48 seats)
+# - 5 selectable real-world-inspired auditorium presets:
+#     0: Grand Cinema      (24m wide, 23° stadium rake, 153 seats)
+#     1: Giant Screen      (23.2m wide, steep 28° rake, towering curved screen, 150 seats)
+#     2: Classic Multiplex (20.4m wide, 19° rake, rear balcony, 147 seats)
+#     3: Private VIP       (14.8m wide, 13° gentle rake, wide recliners, 35 seats)
+#     4: Optimal Reference (20.0m wide, 16° rake, 105 seats)
 # - Tailored beveled rough-fabric cinema armchairs with baked crease AO (1 MultiMesh draw call)
 # - Floating 3D stereoscopic subtitle layers (text Label3D + curved Blu-ray PGS bitmap)
 
@@ -17,8 +18,8 @@ const AMB_H := 9
 
 const THEATER_PRESETS := [
 	{
-		"name": "Dolby Cinema",
-		"short": "Dolby",
+		"name": "Grand Cinema",
+		"short": "Grand",
 		"half_w": 12.0,
 		"front_z": -11.6,
 		"back_z": 13.0,
@@ -43,8 +44,8 @@ const THEATER_PRESETS := [
 		"drape_col": Color(0.15, 0.022, 0.032),
 	},
 	{
-		"name": "IMAX GT",
-		"short": "IMAX GT",
+		"name": "Giant Screen",
+		"short": "Giant",
 		"half_w": 11.6,
 		"front_z": -10.8,
 		"back_z": 11.8,

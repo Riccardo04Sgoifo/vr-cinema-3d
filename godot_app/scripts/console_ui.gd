@@ -62,7 +62,7 @@ const VIDEO_EXTS := ["mkv", "mp4", "mov", "webm", "avi", "m4v", "ts", "m2ts", "m
 const STEREO_LABELS := { -1: "Auto", 0: "2D", 1: "Half-SBS", 2: "Full-SBS", 3: "Half-OU", 4: "Full-OU" }
 const ASPECT_LABELS := ["Auto", "16:9", "2.39:1", "1.85:1", "4:3"]
 const PREVIEW_LABELS := ["Left Eye", "Right Eye", "Anaglyph", "Raw Split"]
-const THEATER_NAMES := ["Dolby", "IMAX GT", "Multiplex", "VIP", "Optimal"]
+const THEATER_NAMES := ["Grand", "Giant", "Multiplex", "VIP", "Optimal"]
 const SEAT_NAMES := ["Front", "Sweet Spot", "Rear", "Top Row"]
 const AUDIO_CHANNEL_OPTIONS := [
 	{ "label": "Auto", "value": "auto-safe" },
@@ -781,7 +781,7 @@ func _build_library_tab() -> Control:
 	var yt_chips := HBoxContainer.new()
 	yt_chips.add_theme_constant_override("separation", 6)
 	_yt_panel.add_child(yt_chips)
-	for preset_q in ["4K HDR Demo", "3D SBS VR Demo", "IMAX Movie Trailers", "4K Nature Documentary"]:
+	for preset_q in ["4K HDR Demo", "3D SBS VR Demo", "4K Movie Trailers", "4K Nature Documentary"]:
 		var cb := Button.new()
 		cb.text = preset_q
 		cb.custom_minimum_size.y = 32

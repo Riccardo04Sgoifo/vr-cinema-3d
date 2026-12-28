@@ -34,4 +34,4 @@ jobs:
       - name: Test release tarball packaging
         run: |
           ./scripts/package_release.sh ci-test
-          tar -tzf dist/vr-cinema-3d-vci-test-linux-x86_64.tar.gz | head -n 40
+          tar -tzf dist/vr-cinema-3d-vci-test-linux-src.tar.gz | head -n 40
