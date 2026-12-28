@@ -33,9 +33,10 @@ cd vr-cinema-3d
 ./run.sh /path/to/movie.mkv # Play a file directly
 ```
 
-Optional desktop menu & `vr-cinema-3d` CLI install:
+Optional desktop menu, `vr-cinema-3d` CLI install, and optional CC-BY 3D sample (*Big Buck Bunny 3D*, 1080p/eye 60fps Full-OU):
 ```bash
-./install.sh                # Uninstall later with ./uninstall.sh
+./install.sh                    # Prompts to download optional 3D sample (~490 MB)
+./scripts/download_sample_3d.sh # Or download the sample standalone anytime
 ```
 
 ## Controls

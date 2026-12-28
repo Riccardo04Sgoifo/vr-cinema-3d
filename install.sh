@@ -7,6 +7,14 @@ BIN_DIR="$HOME/.local/bin"
 APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 ICON_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
 
+SAMPLE_CHOICE="ask"
+for arg in "$@"; do
+  case "$arg" in
+    --with-sample) SAMPLE_CHOICE="yes" ;;
+    --no-sample)   SAMPLE_CHOICE="no" ;;
+  esac
+done
+
 echo "[install] Building native libmpv GDExtension..."
 "$ROOT_DIR/native/build.sh"
 
@@ -27,6 +35,11 @@ cp -a "$ROOT_DIR/godot_app/project.godot" \
       "$INSTALL_DIR/godot_app/"
 if [[ -d "$ROOT_DIR/samples" ]]; then
   cp -a "$ROOT_DIR/samples" "$INSTALL_DIR/"
+fi
+if [[ -f "$ROOT_DIR/scripts/download_sample_3d.sh" ]]; then
+  mkdir -p "$INSTALL_DIR/scripts"
+  cp -a "$ROOT_DIR/scripts/download_sample_3d.sh" "$INSTALL_DIR/scripts/"
+  chmod +x "$INSTALL_DIR/scripts/download_sample_3d.sh"
 fi
 
 chmod +x "$INSTALL_DIR/run.sh" "$INSTALL_DIR/native/build.sh"
@@ -61,4 +74,17 @@ echo "  CLI launcher:  $BIN_DIR/vr-cinema-3d"
 echo "  Desktop entry: $APP_DIR/vr-cinema-3d.desktop"
 if [[ ":$PATH:" != *":$BIN_DIR:"* ]]; then
   echo "  Note: add '$BIN_DIR' to your PATH to run 'vr-cinema-3d' from any terminal."
+fi
+
+if [[ -x "$INSTALL_DIR/scripts/download_sample_3d.sh" ]]; then
+  if [[ "$SAMPLE_CHOICE" == "ask" && -t 0 ]]; then
+    echo ""
+    read -r -p "Download optional CC-BY 3D sample movie (Big Buck Bunny 3D, 1080p/eye 60fps Full-OU, ~490 MB)? [y/N] " reply
+    if [[ "$reply" =~ ^[Yy]$ ]]; then
+      SAMPLE_CHOICE="yes"
+    fi
+  fi
+  if [[ "$SAMPLE_CHOICE" == "yes" ]]; then
+    "$INSTALL_DIR/scripts/download_sample_3d.sh" "$INSTALL_DIR/samples"
+  fi
 fi

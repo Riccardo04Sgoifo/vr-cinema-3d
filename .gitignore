@@ -7,8 +7,9 @@ godot_app/addons/mpv_cinema/bin/*.so
 *.o
 *.a
 
-# Release packaging output
+# Release packaging output & optional downloaded 3D sample movies
 dist/
+samples/Big_Buck_Bunny_*.mp4
 
 # User runtime caches / logs / temporary files
 *~

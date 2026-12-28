@@ -24,7 +24,7 @@ jobs:
 
       - name: Lint shell scripts
         run: |
-          bash -n run.sh install.sh uninstall.sh native/build.sh scripts/package_release.sh
+          bash -n run.sh install.sh uninstall.sh native/build.sh scripts/package_release.sh scripts/download_sample_3d.sh
 
       - name: Build native libmpv GDExtension
         run: |
