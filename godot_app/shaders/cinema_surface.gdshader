@@ -137,14 +137,16 @@ void fragment() {
 	// Only emit forward from the screen face (+Z)
 	float forward_lobe = smoothstep(-0.35, 0.65, (wp.z - screen_pt.z) / max(dist, 0.5));
 	float ndl = max(dot(n, l_scr), 0.0);
-	// Tighter wrapped diffuse so movie playback stays authentically dark
-	float wrapped_diff = ndl * 0.88 + 0.12;
+	// Tight wrapped diffuse so dark scenes stay authentically dark
+	float wrapped_diff = ndl * 0.94 + 0.06;
 
-	// Subtle indirect bounce inside room (keeps rear seat backs dark during playback)
+	// High-contrast indirect room bounce: gated off on dark scenes, opens up on bright scenes
+	float avg_luma = dot(screen_avg_color, vec3(0.2126, 0.7152, 0.0722));
+	float indirect_gate = smoothstep(0.008, 0.22, avg_luma);
 	float room_depth_fade = clamp(1.0 - max(wp.z - screen_center.z, 0.0) / 28.0, 0.25, 1.0);
 	vec3 screen_radiosity =
-		scr_col * atten * wrapped_diff * (0.42 + 0.58 * forward_lobe) * 0.68 +
-		screen_avg_color * 0.12 * area_factor * room_depth_fade * (0.40 + 0.60 * clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+		scr_col * atten * wrapped_diff * (0.36 + 0.64 * forward_lobe) * 0.95 +
+		screen_avg_color * (0.14 * indirect_gate) * area_factor * room_depth_fade * (0.40 + 0.60 * clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
 
 	// Soft Fresnel velvet/wood rim sheen from screen light (zero glossy plastic spec on rough cloth!)
 	float ndotv = clamp(dot(n, v), 0.0, 1.0);
@@ -154,8 +156,9 @@ void fragment() {
 	vec3 h_vec = normalize(l_scr + v);
 	float spec_pow = mix(38.0, 6.0, clamp(roughness_val, 0.0, 1.0));
 	float spec = (grain_mode == 2) ? 0.0 : pow(max(dot(n, h_vec), 0.0), spec_pow) * (1.0 - roughness_val) * 0.45;
+	float scr_luma = dot(scr_col, vec3(0.2126, 0.7152, 0.0722));
 	vec3 total_light = screen_radiosity * ambient_intensity;
-	vec3 spec_tint = mix(scr_col, vec3(1.0), 0.15) * spec * atten * ambient_intensity;
+	vec3 spec_tint = mix(scr_col, vec3(scr_luma), 0.15) * spec * atten * ambient_intensity;
 
 	// 3. Ring-free warm intermission house lighting (zero front side lights!)
 	if (house_level > 0.005) {
@@ -195,20 +198,35 @@ void fragment() {
 			}
 		}
 
-		// Warm intermission indirect fill
-		total_light += vec3(0.28, 0.22, 0.16) * house_level;
+		// Warm intermission indirect fill + subtle intermission floor (drops to 0 during playback)
+		total_light += vec3(0.294, 0.235, 0.180) * house_level;
 		spec_tint += warm_main * spec * 0.35 * house_level;
 	}
 
-	// Base ultra-subtle dark cinema floor so nothing crushes to #000 void
-	total_light += vec3(0.017, 0.018, 0.024);
+	// Minimum localized glow from the small mid/rear side sconces during playback ONLY.
+	// Front of auditorium stays pitch black (front_mask == 0 near screen/curtains/front rows).
+	// Single nearest-sconce evaluation (~6 ALU ops, smoothly hands off as house_level fades to 0).
+	float side_min_w = (1.0 - smoothstep(0.0, 0.20, house_level))
+		* smoothstep(screen_center.z + 4.5, screen_center.z + 9.0, wp.z);
+	if (side_min_w > 0.001) {
+		float sx = (wp.x < 0.0 ? -1.0 : 1.0) * (room_half_w - 0.85);
+		float sz = abs(wp.z - sconce_z_pair.x) < abs(wp.z - sconce_z_pair.y) ? sconce_z_pair.x : sconce_z_pair.y;
+		vec3 sp = vec3(sx, min(room_height * 0.42, 4.2), sz);
+		vec3 sv = sp - wp;
+		float sd2 = dot(sv, sv);
+		vec3 sl = sv * inversesqrt(max(sd2, 0.01));
+		float snd = max(dot(n, sl), 0.0) * 0.78 + 0.22;
+		float satt = 1.0 / (1.0 + sd2 * 0.14);
+		total_light += vec3(1.0, 0.72, 0.38) * satt * snd * (0.14 * side_min_w);
+	}
 
 	// Soft velvet/brass fresnel rim
 	vec3 rim = total_light * fresnel * rim_strength * (grain_mode == 4 ? 1.6 : 1.0);
 	vec3 col = alb * total_light + spec_tint + rim;
 
-	// Triangular IGN dithering removes 8-bit contour rings completely!
-	col += vec3(ign_dither(FRAGCOORD.xy));
+	// Triangular IGN dithering removes 8-bit contour rings; gated off on pure black (#000000)
+	float col_lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+	col += vec3(ign_dither(FRAGCOORD.xy)) * smoothstep(0.0, 0.0004, col_lum);
 
 	ALBEDO = clamp(col, vec3(0.0), vec3(1.0));
 }

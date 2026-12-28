@@ -82,6 +82,8 @@ var last_sub_text := ""
 var is_muted := false
 var sub_visible := true
 var _last_paused_state := false
+var _last_playing_state := false
+var keep_awake: PlaybackKeepAwake = null
 var pending_resume_pos := -1.0
 var _ui_sync_timer := 0.0
 var _tracks_poll_timer := 0.0
@@ -202,6 +204,8 @@ func _ready() -> void:
 
 	get_viewport().files_dropped.connect(_on_files_dropped)
 	ui.set_runtime_badge("OPENXR VR" if rig.xr_active else "DESKTOP")
+	keep_awake = PlaybackKeepAwake.new()
+	keep_awake.set_xr_active(rig.xr_active)
 	ui.set_recent_movies(cfg.get("recent", []))
 
 	var last_folder: String = String(cfg.get("last_folder", ""))
@@ -220,6 +224,9 @@ func _cleanup_resources() -> void:
 	if _cleaned_up:
 		return
 	_cleaned_up = true
+	if keep_awake:
+		keep_awake.shutdown()
+		keep_awake = null
 	_update_recent_position()
 	_save_settings()
 	if meta_prober and meta_prober.has_method("shutdown"):
@@ -700,10 +707,15 @@ func _process(delta: float) -> void:
 		hall.update_screen_bounce(PackedByteArray(), 0.45, delta, 0.8)
 
 	# View-culled volumetric projector light beam (0 GPU cost when facing the screen!)
+	var playing_now: bool = (player != null and player.is_loaded() and not player.is_paused())
+	if playing_now != _last_playing_state:
+		_last_playing_state = playing_now
+		if keep_awake:
+			keep_awake.set_active(playing_now)
+
 	var active_cam := rig.xr_camera if rig.xr_active else rig.desktop_camera
 	if active_cam:
 		var cam_fwd := -active_cam.global_transform.basis.z
-		var playing_now: bool = (player != null and player.is_loaded() and not player.is_paused())
 		hall.update_projector_beam_visibility(cam_fwd, playing_now, delta)
 
 	if capture_phase > 0:
@@ -1284,13 +1296,14 @@ func _process_capture_shots(delta: float) -> void:
 				# Turn camera around toward rear projection booth to verify volumetric projector beam + carpet + rough walls!
 				if player:
 					player.set_paused(false)
-				hall.set_house_lights(0.15, true)
+				hall.set_house_lights(0.0, true)
 				rig.desktop_camera.position = hall.get_seat_position(1)
 				rig.desktop_camera.look_at(Vector3(0.0, hall.room_height - 2.2, hall.room_back_z), Vector3.UP)
 				capture_phase = 3
 				capture_timer = 0.0
 		3:
 			if capture_timer >= 0.65:
+				_save_shot("shot_projector_beam.png")
 				if player:
 					player.set_paused(true)
 				hall.set_house_lights(0.88, true)

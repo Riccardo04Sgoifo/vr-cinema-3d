@@ -195,10 +195,9 @@ var fabric_tex: ImageTexture
 var carpet_tex: ImageTexture
 var acoustic_tex: ImageTexture
 var _bounce_smooth: PackedFloat32Array = PackedFloat32Array()
-var _bounce_blur: PackedFloat32Array = PackedFloat32Array()
-var _bounce_out: PackedByteArray = PackedByteArray()
+var _bounce_tmp: PackedFloat32Array = PackedFloat32Array()
 var _bounce_accum := 0.0
-var _screen_avg_col := Color(0.14, 0.17, 0.24)
+var _screen_avg_col := Color(0.006, 0.008, 0.014)
 var _surface_mats: Array[ShaderMaterial] = []
 
 var sconce_mat: StandardMaterial3D
@@ -252,17 +251,16 @@ func _ready() -> void:
 
 func _init_bounce_texture() -> void:
 	_bounce_smooth.resize(AMB_W * AMB_H * 3)
-	_bounce_blur.resize(AMB_W * AMB_H * 3)
-	_bounce_out.resize(AMB_W * AMB_H * 4)
-	for i in range(AMB_W * AMB_H):
-		_bounce_smooth[i * 3 + 0] = 0.14
-		_bounce_smooth[i * 3 + 1] = 0.17
-		_bounce_smooth[i * 3 + 2] = 0.24
-		_bounce_out[i * 4 + 0] = 36
-		_bounce_out[i * 4 + 1] = 44
-		_bounce_out[i * 4 + 2] = 61
-		_bounce_out[i * 4 + 3] = 255
-	bounce_img = Image.create_from_data(AMB_W, AMB_H, false, Image.FORMAT_RGBA8, _bounce_out)
+	_bounce_tmp.resize(AMB_W * AMB_H * 3)
+	# 16-bit half-float (RGBAH) eliminates 8-bit shadow stepping on dark fades (only 1.1 KB!)
+	bounce_img = Image.create(AMB_W, AMB_H, false, Image.FORMAT_RGBAH)
+	for y in range(AMB_H):
+		for x in range(AMB_W):
+			var i := y * AMB_W + x
+			_bounce_smooth[i * 3 + 0] = 0.006
+			_bounce_smooth[i * 3 + 1] = 0.008
+			_bounce_smooth[i * 3 + 2] = 0.014
+			bounce_img.set_pixel(x, y, Color(0.006, 0.008, 0.014, 1.0))
 	bounce_tex = ImageTexture.create_from_image(bounce_img)
 
 
@@ -456,7 +454,7 @@ func _setup_environment() -> void:
 	world_env = WorldEnvironment.new()
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.006, 0.007, 0.011)
+	env.background_color = Color(0.0, 0.0, 0.0)
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	env.tonemap_exposure = 1.0
 	env.glow_enabled = false
@@ -958,9 +956,13 @@ func _build_seats_multimesh(p: Dictionary) -> void:
 						xs.append(wx)
 		for x in xs:
 			# Subtle gentle stadium arc curving outer seats slightly toward the screen
-			var arc_dz := -(x * x) * 0.0065
+			const ARC_K := 0.0065
+			var arc_dz := -(x * x) * ARC_K
 			var pos := Vector3(x, ry, rz + arc_dz)
-			var yaw := clampf(-x * 0.024, -0.26, 0.26)
+			# Face exact inward normal to row curve z(x) = rz - ARC_K * x^2:
+			# tangent = (1, 0, -2*ARC_K*x), inward normal = (-2*ARC_K*x, 0, -1).
+			# Basis(UP, yaw) * (0, 0, -1) = (-sin(yaw), 0, -cos(yaw)) => yaw = +atan2(2*ARC_K*x, 1)
+			var yaw := atan2(2.0 * ARC_K * x, 1.0)
 			seat_positions.append(pos)
 			seat_yaws.append(yaw)
 			var xf := Transform3D(Basis(Vector3.UP, yaw), pos)
@@ -1063,7 +1065,7 @@ func _build_ceiling_and_booth() -> void:
 
 	projector_lens_mat = StandardMaterial3D.new()
 	projector_lens_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	projector_lens_mat.albedo_color = Color(0.55, 0.65, 0.85)
+	projector_lens_mat.albedo_color = Color(0.0, 0.0, 0.0)
 	var lens_mesh := SphereMesh.new()
 	lens_mesh.radius = 0.16
 	lens_mesh.height = 0.32
@@ -1074,24 +1076,27 @@ func _build_ceiling_and_booth() -> void:
 	lens.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	auditorium_root.add_child(lens)
 
-	# Volumetric projector light beam extending ~5.6m out of the booth lens toward screen center!
+	# Smooth volumetric projector light beam extending ~8.0m out of the booth lens toward screen center!
 	# Automatically hidden (visible = false, 0 GPU cost!) whenever viewer is facing the screen.
-	var beam_len := 5.6
+	var beam_len := 8.0
 	var lens_pos := Vector3(0.0, booth_y, room_back_z - 0.36)
 	var target_pt := Vector3(0.0, screen_center_y, screen_center_z)
 	var beam_dir := (target_pt - lens_pos).normalized()
 	var cone := CylinderMesh.new()
-	cone.top_radius = 0.15
-	cone.bottom_radius = 1.48
+	cone.top_radius = 0.14
+	cone.bottom_radius = 1.95
 	cone.height = beam_len
-	cone.radial_segments = 24
+	cone.radial_segments = 32
 	cone.rings = 1
-	cone.cap_top = false
-	cone.cap_bottom = false
+	cone.cap_top = true
+	cone.cap_bottom = true
 	projector_beam_mat = ShaderMaterial.new()
 	projector_beam_mat.shader = load("res://shaders/projector_beam.gdshader")
 	projector_beam_mat.set_shader_parameter("beam_color", Vector3(0.45, 0.56, 0.80))
 	projector_beam_mat.set_shader_parameter("beam_alpha", 0.0)
+	projector_beam_mat.set_shader_parameter("beam_len", beam_len)
+	projector_beam_mat.set_shader_parameter("r_top", cone.top_radius)
+	projector_beam_mat.set_shader_parameter("r_bot", cone.bottom_radius)
 	projector_beam_mesh = MeshInstance3D.new()
 	projector_beam_mesh.name = "ProjectorBeam"
 	projector_beam_mesh.mesh = cone
@@ -1313,10 +1318,11 @@ func _apply_house_lights(level: float) -> void:
 	level = clampf(level, 0.0, 1.0)
 	for sm in _surface_mats:
 		sm.set_shader_parameter("house_level", level)
-	# Fade fixture meshes completely dark during playback so no glowing dots distract
-	sconce_mat.albedo_color = Color(0.02, 0.02, 0.03).lerp(Color(1.0, 0.80, 0.50), level)
-	downlight_mat.albedo_color = Color(0.015, 0.015, 0.02).lerp(Color(1.0, 0.86, 0.64), level)
-	aisle_mat.albedo_color = Color(0.18, 0.10, 0.04).lerp(Color(0.96, 0.64, 0.28), level)
+	# Keep small mid/rear side sconces & aisle step LEDs as subtle warm embers during playback;
+	# ceiling downlights go completely dark.
+	sconce_mat.albedo_color = Color(0.22, 0.13, 0.055).lerp(Color(1.0, 0.80, 0.50), level)
+	downlight_mat.albedo_color = Color(0.0, 0.0, 0.0).lerp(Color(1.0, 0.86, 0.64), level)
+	aisle_mat.albedo_color = Color(0.11, 0.055, 0.02).lerp(Color(0.96, 0.64, 0.28), level)
 
 
 func set_video_textures(tex_y: Texture2D, tex_uv: Texture2D, has_vid: bool) -> void:
@@ -1432,29 +1438,58 @@ func update_screen_bounce(grid_rgba: PackedByteArray, intensity: float, delta: f
 	_bounce_accum = 0.0
 
 	var expected := AMB_W * AMB_H * 4
+	# Natural organic cinema response (no twitchy strobing on fast motion; cuts to black still fade briskly)
+	var alpha_up := clampf(step_dt * lerpf(8.5, 1.2, clampf(smoothing, 0.0, 1.0)), 0.0, 1.0)
+	var alpha_down := clampf(alpha_up * 1.35, 0.0, 1.0)
+	var px_count := AMB_W * AMB_H
+	var rs := 0.0
+	var gs := 0.0
+	var bs := 0.0
+
 	if grid_rgba.size() == expected:
-		var alpha := clampf(step_dt * lerpf(18.0, 2.0, clampf(smoothing, 0.0, 1.0)), 0.0, 1.0)
-		var rs := 0.0
-		var gs := 0.0
-		var bs := 0.0
-		var px_count := AMB_W * AMB_H
+		const BLACK_TOE := 0.045
+		const INV_TOE := 1.0 / (1.0 - BLACK_TOE)
 		for i in range(px_count):
 			var r := grid_rgba[i * 4 + 0] * (1.0 / 255.0)
 			var g := grid_rgba[i * 4 + 1] * (1.0 / 255.0)
 			var b := grid_rgba[i * 4 + 2] * (1.0 / 255.0)
+			# Subtle saturation lift before contrast shaping
 			var luma := 0.2126 * r + 0.7152 * g + 0.0722 * b
-			r = clampf(luma + (r - luma) * 1.24, 0.0, 1.0)
-			g = clampf(luma + (g - luma) * 1.24, 0.0, 1.0)
-			b = clampf(luma + (b - luma) * 1.24, 0.0, 1.0)
-			# Fast gamma ~2.0 (replaces 432 pow() calls/frame!)
-			r *= r
-			g *= g
-			b *= b
+			r = clampf(luma + (r - luma) * 1.22, 0.0, 1.0)
+			g = clampf(luma + (g - luma) * 1.22, 0.0, 1.0)
+			b = clampf(luma + (b - luma) * 1.22, 0.0, 1.0)
+			# Black-level noise gate + cinema contrast curve (~2.5):
+			# dark scenes vanish to near-zero while bright scenes illuminate the hall smoothly
+			r = maxf(0.0, (r - BLACK_TOE) * INV_TOE)
+			g = maxf(0.0, (g - BLACK_TOE) * INV_TOE)
+			b = maxf(0.0, (b - BLACK_TOE) * INV_TOE)
+			r = pow(r, 2.5) if r > 0.0001 else 0.0
+			g = pow(g, 2.5) if g > 0.0001 else 0.0
+			b = pow(b, 2.5) if b > 0.0001 else 0.0
 
 			var i3 := i * 3
-			var nr := lerpf(_bounce_smooth[i3 + 0], r, alpha)
-			var ng := lerpf(_bounce_smooth[i3 + 1], g, alpha)
-			var nb := lerpf(_bounce_smooth[i3 + 2], b, alpha)
+			var pr := _bounce_smooth[i3 + 0]
+			var pg := _bounce_smooth[i3 + 1]
+			var pb := _bounce_smooth[i3 + 2]
+			var nr := lerpf(pr, r, alpha_down if r < pr else alpha_up)
+			var ng := lerpf(pg, g, alpha_down if g < pg else alpha_up)
+			var nb := lerpf(pb, b, alpha_down if b < pb else alpha_up)
+			if nr < 0.00005: nr = 0.0
+			if ng < 0.00005: ng = 0.0
+			if nb < 0.00005: nb = 0.0
+			_bounce_smooth[i3 + 0] = nr
+			_bounce_smooth[i3 + 1] = ng
+			_bounce_smooth[i3 + 2] = nb
+			rs += nr
+			gs += ng
+			bs += nb
+	else:
+		# No video loaded: gently decay to subtle idle screen glow
+		for i in range(px_count):
+			var i3 := i * 3
+			var nr := lerpf(_bounce_smooth[i3 + 0], 0.006, alpha_up)
+			var ng := lerpf(_bounce_smooth[i3 + 1], 0.008, alpha_up)
+			var nb := lerpf(_bounce_smooth[i3 + 2], 0.014, alpha_up)
 			_bounce_smooth[i3 + 0] = nr
 			_bounce_smooth[i3 + 1] = ng
 			_bounce_smooth[i3 + 2] = nb
@@ -1462,56 +1497,82 @@ func update_screen_bounce(grid_rgba: PackedByteArray, intensity: float, delta: f
 			gs += ng
 			bs += nb
 
-		# Pre-blur 16x9 lightmap ONCE on CPU (5-tap cross) so GPU shader only needs 1 texture fetch!
-		for y in range(AMB_H):
-			var ym := maxi(y - 1, 0)
-			var yp := mini(y + 1, AMB_H - 1)
-			for x in range(AMB_W):
-				var xm := maxi(x - 1, 0)
-				var xp := mini(x + 1, AMB_W - 1)
-				var c0 := (y * AMB_W + x) * 3
-				var cl := (y * AMB_W + xm) * 3
-				var cr := (y * AMB_W + xp) * 3
-				var cu := (ym * AMB_W + x) * 3
-				var cd := (yp * AMB_W + x) * 3
-				var o4 := (y * AMB_W + x) * 4
-				for ch in range(3):
-					var v := (_bounce_smooth[c0 + ch] * 0.36
-						+ (_bounce_smooth[cl + ch] + _bounce_smooth[cr + ch]
-						+ _bounce_smooth[cu + ch] + _bounce_smooth[cd + ch]) * 0.16)
-					_bounce_out[o4 + ch] = int(clampf(v * 255.0, 0.0, 255.0))
+	# 2-pass spatial diffusion blur on 16x9 lightmap ONCE on CPU (144 px @ 30 Hz = ~0.03ms)
+	# -> smooth, wide cinema wall bounce with 1 GPU texture fetch per pixel!
+	for y in range(AMB_H):
+		var ym := maxi(y - 1, 0)
+		var yp := mini(y + 1, AMB_H - 1)
+		for x in range(AMB_W):
+			var xm := maxi(x - 1, 0)
+			var xp := mini(x + 1, AMB_W - 1)
+			var c0 := (y * AMB_W + x) * 3
+			var cl := (y * AMB_W + xm) * 3
+			var cr := (y * AMB_W + xp) * 3
+			var cu := (ym * AMB_W + x) * 3
+			var cd := (yp * AMB_W + x) * 3
+			for ch in range(3):
+				_bounce_tmp[c0 + ch] = (_bounce_smooth[c0 + ch] * 0.32
+					+ (_bounce_smooth[cl + ch] + _bounce_smooth[cr + ch]
+					+ _bounce_smooth[cu + ch] + _bounce_smooth[cd + ch]) * 0.17)
 
-		bounce_img.set_data(AMB_W, AMB_H, false, Image.FORMAT_RGBA8, _bounce_out)
-		bounce_tex.update(bounce_img)
-		_screen_avg_col = Color(rs / px_count, gs / px_count, bs / px_count)
+	for y in range(AMB_H):
+		var ym := maxi(y - 1, 0)
+		var yp := mini(y + 1, AMB_H - 1)
+		for x in range(AMB_W):
+			var xm := maxi(x - 1, 0)
+			var xp := mini(x + 1, AMB_W - 1)
+			var c0 := (y * AMB_W + x) * 3
+			var cl := (y * AMB_W + xm) * 3
+			var cr := (y * AMB_W + xp) * 3
+			var cu := (ym * AMB_W + x) * 3
+			var cd := (yp * AMB_W + x) * 3
+			var vr := (_bounce_tmp[c0 + 0] * 0.32
+				+ (_bounce_tmp[cl + 0] + _bounce_tmp[cr + 0]
+				+ _bounce_tmp[cu + 0] + _bounce_tmp[cd + 0]) * 0.17)
+			var vg := (_bounce_tmp[c0 + 1] * 0.32
+				+ (_bounce_tmp[cl + 1] + _bounce_tmp[cr + 1]
+				+ _bounce_tmp[cu + 1] + _bounce_tmp[cd + 1]) * 0.17)
+			var vb := (_bounce_tmp[c0 + 2] * 0.32
+				+ (_bounce_tmp[cl + 2] + _bounce_tmp[cr + 2]
+				+ _bounce_tmp[cu + 2] + _bounce_tmp[cd + 2]) * 0.17)
+			bounce_img.set_pixel(x, y, Color(vr, vg, vb, 1.0))
+
+	bounce_tex.update(bounce_img)
+	_screen_avg_col = Color(rs / px_count, gs / px_count, bs / px_count)
 
 	for sm in _surface_mats:
 		sm.set_shader_parameter("ambient_intensity", current_ambient_intensity)
 		sm.set_shader_parameter("screen_avg_color", _screen_avg_col)
 
 	if projector_lens_mat:
-		var c := _screen_avg_col.lerp(Color(0.55, 0.65, 0.85), 0.35)
-		projector_lens_mat.albedo_color = c * clampf(0.4 + current_ambient_intensity * 0.6, 0.2, 1.4)
+		# Strictly screen-driven (drops cleanly to 0 on black frames!)
+		var scr_luma := 0.2126 * _screen_avg_col.r + 0.7152 * _screen_avg_col.g + 0.0722 * _screen_avg_col.b
+		var beam_vis := clampf(pow(scr_luma * 4.5, 0.45), 0.0, 1.0)
+		var norm_col := (_screen_avg_col / maxf(scr_luma, 0.001)).clamp(Color(0, 0, 0), Color(1.4, 1.4, 1.4)) if scr_luma > 0.0005 else Color(0, 0, 0)
+		var base_c := norm_col.lerp(Color(0.75, 0.84, 1.0), 0.25) * beam_vis
+		projector_lens_mat.albedo_color = base_c * clampf(0.55 + current_ambient_intensity * 0.55, 0.3, 1.35)
 		if projector_beam_mat:
-			projector_beam_mat.set_shader_parameter("beam_color", Vector3(c.r, c.g, c.b) * clampf(0.85 + current_ambient_intensity * 0.55, 0.4, 1.8))
+			var bc := base_c * clampf(0.85 + current_ambient_intensity * 0.65, 0.4, 1.8)
+			projector_beam_mat.set_shader_parameter("beam_color", Vector3(bc.r, bc.g, bc.b))
 
 
 func update_projector_beam_visibility(cam_fwd: Vector3, is_playing: bool, delta: float) -> void:
 	if not projector_beam_mesh or not projector_beam_mat:
 		return
-	# Disable beam completely (0 draw calls, 0 GPU cost!) whenever viewer is looking toward the screen!
-	if cam_fwd.z < 0.10:
+	var scr_luma := 0.2126 * _screen_avg_col.r + 0.7152 * _screen_avg_col.g + 0.0722 * _screen_avg_col.b
+	var look_back := smoothstep(-0.15, 0.45, cam_fwd.z)
+	var play_mult := (1.0 if is_playing else 0.25) * smoothstep(0.0003, 0.012, scr_luma)
+	var target_a := look_back * play_mult
+	# Smooth fade in AND out (no abrupt pop when turning head!), while still culling to 0 GPU cost when facing screen
+	_beam_alpha_smooth = lerpf(_beam_alpha_smooth, target_a, clampf(delta * 7.5, 0.0, 1.0))
+	if _beam_alpha_smooth <= 0.002 and target_a <= 0.002:
 		_beam_alpha_smooth = 0.0
 		if projector_beam_mesh.visible:
 			projector_beam_mesh.visible = false
 		return
-	var look_back := smoothstep(0.10, 0.45, cam_fwd.z)
-	var play_mult := 1.0 if is_playing else 0.45
-	var target_a := look_back * play_mult
-	_beam_alpha_smooth = lerpf(_beam_alpha_smooth, target_a, clampf(delta * 8.0, 0.0, 1.0))
-	projector_beam_mesh.visible = (_beam_alpha_smooth > 0.01)
-	if projector_beam_mesh.visible:
-		projector_beam_mat.set_shader_parameter("beam_alpha", _beam_alpha_smooth)
+	if not projector_beam_mesh.visible:
+		projector_beam_mesh.visible = true
+	projector_beam_mat.set_shader_parameter("beam_alpha", _beam_alpha_smooth)
 
 
 func get_seat_position(seat_idx: int) -> Vector3:

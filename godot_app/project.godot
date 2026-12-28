@@ -23,7 +23,7 @@ window/vsync/vsync_mode=0
 
 renderer/rendering_method="mobile"
 anti_aliasing/quality/msaa_3d=1
-environment/defaults/default_clear_color=Color(0.008, 0.009, 0.012, 1)
+environment/defaults/default_clear_color=Color(0, 0, 0, 1)
 rendering_device/staging_buffer/block_size_kb=16384
 rendering_device/staging_buffer/max_size_mb=512
 rendering_device/staging_buffer/texture_upload_region_size_px=4096
